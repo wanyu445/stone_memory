@@ -35,6 +35,7 @@ test("MCP accepts the same nested request shape as Web and stamps its own trigge
 
 test("MCP rebuild generates a CLI dry-run command without apply", () => {
   const args = buildMcpRebuildPreviewArgs("/project/bin/stmem", {
+    runtime: "claude",
     threadId: "thread-1",
     windowDays: 5,
     toolPairs: 40,
@@ -43,6 +44,7 @@ test("MCP rebuild generates a CLI dry-run command without apply", () => {
     "/project/bin/stmem",
     "rebuild",
     "--thread", "thread-1",
+    "--runtime", "claude",
     "--window", "5",
     "--tool-pairs", "40",
     "--summary-limit", "200",
@@ -55,6 +57,7 @@ test("MCP rebuild generates a CLI dry-run command without apply", () => {
 
 test("MCP rebuild queue uses the same CLI arguments and explicitly queues", () => {
   const args = buildMcpRebuildQueueArgs("/project/bin/stmem", {
+    runtime: "claude",
     threadId: "thread-1",
     windowDays: 5,
     toolPairs: 40,

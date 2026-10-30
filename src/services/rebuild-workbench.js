@@ -10,6 +10,7 @@ const { dateKeyFromTs } = require("./memory-archive");
 const { buildCodexSessionMeta } = require("./codex-session-meta");
 const { messageIdentity } = require("../lib/message-identity");
 const { replaceThreadFile } = require("../lib/thread-file-replacement");
+const { getRebuildStrategy, resolveRebuildRuntime } = require("./rebuild-strategy");
 
 function itemKey(timestamp, role, text) {
   return messageIdentity(timestamp, role, text);
@@ -36,7 +37,7 @@ function missingSessionMessage(threadId) {
 }
 
 function integrityTarget(threadId, binding = null) {
-  const runtime = binding?.provider || getCfg("runtime", threadId, "claude");
+  const runtime = resolveRebuildRuntime({ binding, configuredRuntime: getCfg("runtime", threadId) });
   const file = binding ? findThreadSessionFile(binding.sessionRoot, binding.externalThreadId) : sessionFile(threadId, runtime);
   if (!file) throw new Error(missingSessionMessage(threadId));
   return { runtime, file };
@@ -90,17 +91,11 @@ function inspectCodex(rows, cutoff, toolLimit) {
 }
 
 function conversationDates(rows, runtime) {
+  const strategy = getRebuildStrategy(runtime);
   const dates = new Set();
   for (const row of rows) {
-    let role, text;
-    if (runtime === "codex") {
-      if (row.type !== "response_item" || row.payload?.type !== "message") continue;
-      role = row.payload.role;
-      text = textFromBlocks(row.payload.content, ["input_text", "output_text"]);
-    } else {
-      role = row.type;
-      text = textFromBlocks(row.message?.content, ["text", "thinking"]);
-    }
+    const { role, content, types = [] } = strategy.message(row);
+    const text = textFromBlocks(content, types);
     if (!["user", "assistant"].includes(role) || !text) continue;
     if (isSystemInjection(text)) continue;
     const date = dateKeyFromTs(row.timestamp);
@@ -120,15 +115,15 @@ function latestConversationDate(rows, runtime) {
   return conversationDates(rows, runtime).at(-1) || null;
 }
 
-function buildRebuildPreview(threadId, { windowDays = 1, toolPairs = 15, binding = null, cutoffOverride = null } = {}) {
-  const runtime = binding?.provider || getCfg("runtime", threadId, "claude");
+function buildRebuildPreview(threadId, { runtime: requestedRuntime, windowDays = 1, toolPairs = 15, binding = null, cutoffOverride = null } = {}) {
+  const runtime = resolveRebuildRuntime({ runtime: requestedRuntime, binding, configuredRuntime: getCfg("runtime", threadId) });
   const file = binding ? findThreadSessionFile(binding.sessionRoot, binding.externalThreadId) : sessionFile(threadId, runtime);
   if (!file) throw new Error(missingSessionMessage(threadId));
   const { rows, malformed } = readJsonl(file);
   const window = conversationWindow(rows, runtime, windowDays);
   const cutoff = /^\d{4}-\d{2}-\d{2}$/u.test(String(cutoffOverride || "")) ? cutoffOverride : window.cutoff;
   const { referenceDate, activeDates } = window;
-  const result = runtime === "codex" ? inspectCodex(rows, cutoff, toolPairs) : inspectClaude(rows, cutoff, toolPairs);
+  const result = getRebuildStrategy(runtime).inspect(rows, cutoff, toolPairs);
   return { threadId, runtime, file, currentThreadBytes: fs.statSync(file).size, windowDays, toolPairs, referenceDate, cutoff, activeDates, malformed, ...result };
 }
 
@@ -180,8 +175,9 @@ function checkCodex(rows, threadId) {
 }
 
 function checkIntegrityFile(file,runtime,threadId=path.basename(file)) {
+  const strategy = getRebuildStrategy(runtime);
   const { rows, malformed } = readJsonl(file);
-  const details = runtime === "codex" ? checkCodex(rows, threadId) : checkClaude(rows, threadId);
+  const details = strategy.check(rows, threadId);
   const issues = malformed + Object.entries(details).filter(([key]) => !["threadId", "runtime", "acceptedRebuildBoundaries"].includes(key)).reduce((sum, [, value]) => sum + value, 0);
   return { file, malformed, ...details, issues, healthy: issues === 0 };
 }
@@ -215,8 +211,13 @@ function repairIntegrityFile(file,runtime,threadId=path.basename(file)) {
   const { rows } = readJsonl(file);
   const backup = `${file}.integrity.${new Date().toISOString().replace(/[:.]/g, "").slice(0, 15)}.bak`;
   fs.copyFileSync(file, backup);
-  let output = rows;
-  if (before.runtime === "claude") {
+  const output = getRebuildStrategy(runtime).repair(file, rows, threadId, backup);
+  replaceThreadFile(file, output.map(JSON.stringify).join("\n") + "\n");
+  const after = checkIntegrityFile(file,runtime,threadId);
+  return { repaired: true, backup, before, after, message: after.healthy ? "已修复并通过复查" : "已完成安全修复；仍有无法自动恢复的问题" };
+}
+
+function repairClaudeRows(file, rows, threadId, backup) {
     const toolUses=new Set(),toolResults=new Set();
     for(const row of rows)for(const block of Array.isArray(row.message?.content)?row.message.content:[]){
       if(block.type==="tool_use"&&block.id)toolUses.add(block.id);
@@ -233,7 +234,7 @@ function repairIntegrityFile(file,runtime,threadId=path.basename(file)) {
     if(!initRows.length)source.unshift(generatedInit);
     const seen=new Set(),seenConversationUuids=new Set();
     let parent=null,rootSeen=false;
-    output = source.map(row => {
+    return source.map(row => {
       let clean=row;
       if(Array.isArray(row.message?.content)){
         const content=row.message.content.filter(block=>(block.type!=="tool_use"||toolResults.has(block.id))&&(block.type!=="tool_result"||toolUses.has(block.tool_use_id)));
@@ -255,7 +256,9 @@ function repairIntegrityFile(file,runtime,threadId=path.basename(file)) {
       parent = uuid;
       return next;
     });
-  } else {
+}
+
+function repairCodexRows(file, rows, threadId, backup) {
     const recovered=recoveryCodexMeta(file,rows);
     if(!recovered)throw new Error(`无法从当前线程或相邻备份恢复完整 Codex session_meta；原文件已备份到 ${backup}，未执行不安全修复`);
     const sessionId=recovered.payload.session_id||recovered.payload.id;
@@ -267,11 +270,7 @@ function repairIntegrityFile(file,runtime,threadId=path.basename(file)) {
       if(row.payload?.type==="function_call_output")return calls.has(row.payload.call_id);
       return true;
     });
-    output=[buildCodexSessionMeta(recovered,{threadId:sessionId}),...body];
-  }
-  replaceThreadFile(file, output.map(JSON.stringify).join("\n") + "\n");
-  const after = checkIntegrityFile(file,runtime,threadId);
-  return { repaired: true, backup, before, after, message: after.healthy ? "已修复并通过复查" : "已完成安全修复；仍有无法自动恢复的问题" };
+    return [buildCodexSessionMeta(recovered,{threadId:sessionId}),...body];
 }
 
 function repairThreadIntegrity(threadId, binding = null) {
@@ -298,31 +297,21 @@ function codexMessageKey(row) {
 }
 
 function trimRows(rows, runtime, excludedMessages, excludedTools) {
+  const strategy = getRebuildStrategy(runtime);
   const removedTimestamps = new Set();
   const removedMessageIds = new Set();
   let removedMessages = 0, removedTools = 0;
   const output = [];
   for (const original of rows) {
-    const key = runtime === "codex" ? codexMessageKey(original) : claudeMessageKey(original);
+    const key = strategy.messageKey(original);
     if (key && excludedMessages.has(key)) {
       if (original.timestamp) removedTimestamps.add(original.timestamp);
       removedMessageIds.add(key);
       removedMessages++; continue;
     }
-    if (runtime === "codex" && original.type === "response_item" && ["function_call", "function_call_output"].includes(original.payload?.type) && excludedTools.has(original.payload?.call_id)) {
-      removedTools++; continue;
-    }
-    if (runtime === "claude" && ["user", "assistant"].includes(original.type) && Array.isArray(original.message?.content)) {
-      const blocks = original.message.content.filter(block => {
-        const toolId = block.type === "tool_use" ? block.id : block.type === "tool_result" ? block.tool_use_id : null;
-        if (toolId && excludedTools.has(toolId)) { removedTools++; return false; }
-        return true;
-      });
-      if (!blocks.length) continue;
-      output.push({ ...original, message: { ...original.message, content: blocks } });
-      continue;
-    }
-    output.push(original);
+    const trimmed = strategy.trimToolRow(original, excludedTools);
+    removedTools += trimmed.removed;
+    if (trimmed.row) output.push(trimmed.row);
   }
   return { rows: output, removedTimestamps, removedMessageIds, removedMessages, removedTools };
 }
@@ -372,4 +361,4 @@ function permanentlyTrimThread(threadId, { excludedMessages = [], excludedTools 
   return { removedMessages: trimmed.removedMessages, removedTools: trimmed.removedTools, archiveMessages, fullRecords };
 }
 
-module.exports = { itemKey, inspectClaude, inspectCodex, conversationDates, conversationWindow, latestConversationDate, buildRebuildPreview, checkIntegrityFile,repairIntegrityFile,checkThreadIntegrity, repairThreadIntegrity, loadRebuildPlan, permanentlyTrimThread, trimRows, sessionFile };
+module.exports = { itemKey, inspectClaude, inspectCodex, checkClaude, checkCodex, repairClaudeRows, repairCodexRows, claudeMessageKey, codexMessageKey, conversationDates, conversationWindow, latestConversationDate, buildRebuildPreview, checkIntegrityFile,repairIntegrityFile,checkThreadIntegrity, repairThreadIntegrity, loadRebuildPlan, permanentlyTrimThread, trimRows, sessionFile };

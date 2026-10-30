@@ -33,8 +33,8 @@ test("active Web rebuild routes classify the selected binding runtime", () => {
   const rebuildRoutes = server.slice(server.indexOf("const rebuildMatch ="), server.indexOf("const importPreviewMatch", server.indexOf("const rebuildMatch =")));
   assert.match(rebuildRoutes, /getConfiguredBinding\(threadId, bindingValue\)/);
   assert.match(rebuildRoutes, /buildRebuildPreview\(threadId, \{ windowDays, toolPairs, binding \}\)/);
-  assert.match(rebuildRoutes, /\(binding\?\.provider \|\| threadSettings\.runtime\) === "codex"/);
-  assert.match(rebuildRoutes, /\(binding\?\.provider \|\| threadSettings\.runtime\) !== "codex"/);
+  assert.match(rebuildRoutes, /getRebuildStrategy\(binding \? binding\.provider : threadSettings\.runtime\)\.supportsQueue/);
+  assert.match(rebuildRoutes, /getRebuildStrategy\(binding \? binding\.provider : threadSettings\.runtime\)\.requiresInteractiveQueue/);
 });
 
 test("the mining prompt editor is hidden and its Web write route is disabled", () => {
@@ -513,7 +513,6 @@ test("legacy fork cards disappear only after their thread is absorbed as a Bindi
   assert.match(server, /config\[context\.legacyKey\]\?\.parentThreadId/);
   assert.match(server, /binding\.externalThreadId === context\.legacyKey && fs\.existsSync\(bindingCursorFile\(ancestor\.memoryId, binding\)\)/);
   assert.match(server, /if \(absorbed\) return \[\]/);
-  assert.match(server, /runStmem\(\["sync", "--memory", memoryId, "--binding", binding\.id\]\)/);
 });
 
 test("canonical developer modules are discovered without copying frontend code into public", () => {

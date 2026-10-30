@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { resolveMemoryArg } = require("../src/lib/memory-cli");
+const { getRebuildStrategy, resolveRebuildRuntime } = require("../src/services/rebuild-strategy");
 
 function valueAfter(args, flag) {
   const index = args.indexOf(flag);
@@ -45,15 +46,14 @@ function requestFromArgs(args, threadId, getCfg) {
   }, { trigger: "cli" }) };
 }
 
-function runRuntimeRebuild({ threadId, summary, context, trim, trigger, planFile = "", apply = false, binding = null }) {
-  const { getCfg } = require("../src/config");
+function runRuntimeRebuild({ runtime, threadId, summary, context, trim, trigger, planFile = "", apply = false, binding = null }) {
+  const strategy = getRebuildStrategy(runtime);
   if (apply && planFile) {
     const { permanentlyTrimThread } = require("../src/services/rebuild-workbench");
     const trimmed = permanentlyTrimThread(threadId, readPlan(planFile), binding);
     console.log(`[stmem] permanent trim: messages=${trimmed.removedMessages}, tools=${trimmed.removedTools}, archive=${trimmed.archiveMessages}, full=${trimmed.fullRecords}`);
   }
-  const runtime = binding?.provider || getCfg("runtime", threadId, "claude");
-  const script = path.join(__dirname, runtime === "codex" ? "rebuild-codex-thread.js" : "rebuild-thread.js");
+  const script = path.join(__dirname, strategy.script);
   const spawnArgs = [script, "--thread", threadId];
   if (apply) spawnArgs.push("--apply");
   if (context.windowDays) spawnArgs.push("--window", String(context.windowDays));
@@ -100,7 +100,11 @@ function runQueuedRequest(row) {
         return 1;
       }
     }
-    return runRuntimeRebuild({ ...row, planFile, apply: true, binding });
+    const runtime = resolveRebuildRuntime({ binding, configuredRuntime: require("../src/config").getCfg("runtime", row.threadId) });
+    return runRuntimeRebuild({ ...row, runtime, planFile, apply: true, binding });
+  } catch (error) {
+    console.error(`[stmem] queued rebuild failed: ${error.message}`);
+    return 1;
   } finally {
     if (planDir) fs.rmSync(planDir, { recursive: true, force: true });
   }
@@ -135,12 +139,15 @@ function main() {
       const { getCfg } = require("../src/config");
       for (const row of claim.rows) {
         if (selectedThread && row.threadId !== selectedThread) continue;
-        let queuedRuntime = getCfg("runtime", row.threadId, "claude");
+        let queuedRuntime = getCfg("runtime", row.threadId);
         if (row.bindingId) {
           try { queuedRuntime = require("../src/services/memory-binding-config").getConfiguredBinding(row.threadId, row.bindingId).provider; }
           catch { /* runQueuedRequest below reports the actionable Binding error */ }
         }
-        if (mcpStartup && queuedRuntime === "codex") {
+        let strategy;
+        try { strategy = getRebuildStrategy(queuedRuntime); }
+        catch (error) { console.error(error.message); failed = true; continue; }
+        if (mcpStartup && strategy.deferAtMcpStartup) {
           deferred++;
           console.log(`[stmem] deferred Codex rebuild ${row.threadId}: stop bridge/app-server, run stmem rebuild --run-pending --thread ${row.threadId}, then start bridge`);
           continue;
@@ -161,8 +168,10 @@ function main() {
   const { getCfg } = require("../src/config");
   const bindingId = valueAfter(args, "--binding");
   const binding = resolveRebuildBinding(threadId, bindingId);
+  const runtime = resolveRebuildRuntime({ runtime: valueAfter(args, "--runtime") ?? undefined, binding, configuredRuntime: getCfg("runtime", threadId) });
+  const strategy = getRebuildStrategy(runtime);
   if (args.includes("--queue")) {
-    if ((binding?.provider || getCfg("runtime", threadId, "claude")) === "codex") {
+    if (!strategy.supportsQueue) {
       console.error("Codex 不支持 rebuild queue：请使用 --apply，并在成功后立即完全重启 Codex/app-server");
       process.exit(1);
     }
@@ -179,24 +188,23 @@ function main() {
 
   const request = requestFromArgs(args, threadId, getCfg);
   if (apply) {
-    const runtime = binding?.provider || getCfg("runtime", threadId, "claude");
     const targetSessionId = binding?.externalThreadId || getCfg("externalThreadId", threadId, threadId);
     const { isUnsafeActiveClaudeApply } = require("../src/services/rebuild-request");
     if (isUnsafeActiveClaudeApply(runtime, process.env, { targetSessionId })) {
       console.error("检测到当前命令运行在 Claude Code 活动会话内，禁止同步 rebuild --apply：这会在工具结果返回前替换线程文件并破坏 UUID 链。请使用 stmem_memory_rebuild，或改用 stmem rebuild --queue 后重载 Claude Code。");
       process.exit(1);
     }
-    if (runtime !== "codex" && request.trigger !== "cli") {
+    if (strategy.requiresInteractiveQueue && request.trigger !== "cli") {
       console.error("Claude Code 的 Web/MCP 重建必须使用 --queue，以避免 UUID 链断裂");
       process.exit(1);
     }
     // apply 是同步写入，不借道队列。Codex 应用前清除该线程遗留任务，
     // 避免旧请求在后续 MCP 启动时复活并再次替换线程文件。
-    if (runtime === "codex") discardQueuedRebuild(threadId);
-    const status = runRuntimeRebuild({ ...request, planFile: valueAfter(args, "--plan"), apply: true, binding });
+    if (strategy.discardQueueBeforeApply) discardQueuedRebuild(threadId);
+    const status = runRuntimeRebuild({ ...request, runtime, planFile: valueAfter(args, "--plan"), apply: true, binding });
     process.exit(status);
   }
-  const status = runRuntimeRebuild({ ...request, planFile: valueAfter(args, "--plan"), apply: false, binding });
+  const status = runRuntimeRebuild({ ...request, runtime, planFile: valueAfter(args, "--plan"), apply: false, binding });
   process.exit(status);
 }
 

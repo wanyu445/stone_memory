@@ -36,7 +36,7 @@ test("SQLite reader applies daily, coarse, and hidden modes without destroying f
   assert.deepEqual(rebuilt.map(row => row.id), ["daily", "coarse"]);
 });
 
-test("fork rebuild sees current parent memories while recent messages remain isolated", t => {
+test("legacy fork data remains readable with shared memories and isolated recent messages", t => {
   const memoryDir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-fork-reader-"));
   const parent = new MemoryStore({ memoryDir, threadId: "parent" });
   const child = new MemoryStore({ memoryDir, threadId: "child" });
@@ -63,7 +63,7 @@ test("fork rebuild sees current parent memories while recent messages remain iso
   assert.deepEqual(readMessages(memoryDir, { threadId: "child" }).map(row => row.text), ["子线程近期"]);
 });
 
-test("fork can keep child memories private from parent", t => {
+test("legacy fork data preserves the child-to-parent privacy setting", t => {
   const memoryDir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-private-fork-"));
   const parent = new MemoryStore({ memoryDir, threadId: "parent" });
   const child = new MemoryStore({ memoryDir, threadId: "child" });

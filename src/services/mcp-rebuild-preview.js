@@ -1,4 +1,5 @@
 const { normalizeRebuildRequest, rebuildRequestCliArgs } = require("./rebuild-request");
+const { getRebuildStrategy } = require("./rebuild-strategy");
 
 function buildMcpRebuildRequest(resolved, args = {}) {
   if (!resolved?.threadId) throw new Error("thread rebuild request requires a thread");
@@ -31,17 +32,20 @@ function buildMcpRebuildRequest(resolved, args = {}) {
 
 function buildMcpRebuildPreviewArgs(cli, resolved, args = {}) {
   if (!cli || !resolved?.threadId) throw new Error("thread rebuild preview requires a CLI and thread");
+  const strategy = getRebuildStrategy(resolved.runtime);
   const request = buildMcpRebuildRequest(resolved, args);
   const result = [
     cli,
     "rebuild",
     "--thread", resolved.threadId,
+    "--runtime", strategy.runtime,
     ...rebuildRequestCliArgs(request),
   ];
   return result;
 }
 
 function buildMcpRebuildQueueArgs(cli, resolved, args = {}) {
+  if (!getRebuildStrategy(resolved?.runtime).supportsQueue) throw new Error("该运行时不支持 rebuild queue");
   const result = buildMcpRebuildPreviewArgs(cli, resolved, args);
   result.push("--queue");
   return result;
@@ -49,7 +53,7 @@ function buildMcpRebuildQueueArgs(cli, resolved, args = {}) {
 
 function buildMcpRebuildExecuteArgs(cli, resolved, args = {}) {
   const result = buildMcpRebuildPreviewArgs(cli, resolved, args);
-  result.push(resolved.runtime === "codex" ? "--apply" : "--queue");
+  result.push(getRebuildStrategy(resolved.runtime).executionFlag);
   return result;
 }
 

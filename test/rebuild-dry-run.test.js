@@ -22,7 +22,7 @@ test("parses the full Claude rebuild dry-run report", () => {
   System dropped:    71
   Memory feelings:   602
   Full archive size: 1932810 bytes
-  Estimated output:  205144 bytes`);
+  Estimated output:  205144 bytes`, "claude");
   const {raw,...parsed}=report;
   assert.match(raw,/DRY RUN/);
   assert.deepEqual(parsed,{
@@ -39,7 +39,7 @@ test("parses the full Claude rebuild dry-run report", () => {
 
 test("reports an active watermark cutoff separately from the fallback day window", () => {
   const parsed=parseRebuildDryRun(`[rebuild] Retention mode: watermark (feeling feeling-9, since 2026-07-21T01:57:00.000Z)
-[rebuild] Window: 5 days (cutoff: 2026-07-21), tool chains: 2 pairs, 2 tool IDs`);
+[rebuild] Window: 5 days (cutoff: 2026-07-21), tool chains: 2 pairs, 2 tool IDs`, "claude");
   assert.equal(parsed.retentionMode,"watermark");
   assert.equal(parsed.watermarkFeelingId,"feeling-9");
   assert.equal(parsed.watermarkCutoff,"2026-07-21T01:57:00.000Z");
@@ -58,7 +58,7 @@ test("derives Codex injectable totals and retained original lines", () => {
   Memory blocks: 1 | Recent window messages: 10 | Function calls: 2
   Retained messages: 4
   System dropped: 3
-  Tool pairs preserved: 1`);
+  Tool pairs preserved: 1`, "codex");
   assert.equal(parsed.runtime,"codex");
   assert.equal(parsed.injectableFeelings,15);
   assert.equal(parsed.retainAnchors,2);
@@ -67,7 +67,7 @@ test("derives Codex injectable totals and retained original lines", () => {
 });
 
 test("corrects legacy rebuild counts that included retained anchor messages", () => {
-  const parsed=parseRebuildDryRun(`[rebuild] ====== DRY RUN ======\n  Window messages: 922\n  Retained messages: 782`);
+  const parsed=parseRebuildDryRun(`[rebuild] ====== DRY RUN ======\n  Window messages: 922\n  Retained messages: 782`, "claude");
   assert.equal(parsed.windowMessages,140);
   assert.equal(parsed.retainedMessages,782);
 });

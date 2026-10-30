@@ -73,7 +73,7 @@ function isProcessAlive(pid) {
 //   1. the target Binding points at the exporting session (or is unknown), and
 //   2. that session process is still alive (or liveness cannot be determined).
 function isUnsafeActiveClaudeApply(runtime, env = process.env, options = {}) {
-  if (runtime === "codex") return false;
+  if (!require("./rebuild-strategy").getRebuildStrategy(runtime).activeSessionGuard) return false;
   const sessionId = String(env.CLAUDE_CODE_SESSION_ID || "").trim();
   if (!sessionId) return false;
   // New memory-first layouts use memoryId as the database identity and keep the

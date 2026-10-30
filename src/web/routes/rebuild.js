@@ -6,6 +6,7 @@ const { buildRebuildPreview } = require("../../services/rebuild-workbench");
 const { json, readJson } = require("../http-io");
 const { paginate } = require("../view-models");
 const { parseRebuildDryRun } = require("../../services/rebuild-dry-run");
+const { getRebuildStrategy } = require("../../services/rebuild-strategy");
 const { runStmem } = require("../cli-client");
 const { normalizeRebuildRequest, rebuildRequestCliArgs } = require("../../services/rebuild-request");
 const { getThreadDir } = require("../../config");
@@ -84,7 +85,9 @@ async function handleRebuild(req, res, url) {
       if(bindingValue)rebuildArgs.push("--binding",bindingValue);
       if(watermark)rebuildArgs.push("--watermark");
       rebuildArgs.push("--summary-limit",String(summaryLimit),"--min-importance",String(minImportance));
-      return json(res,200,parseRebuildDryRun(runStmem(rebuildArgs)));
+      const runtime = getRebuildStrategy((configuredBinding(threadId, bindingValue)?.provider || threadSettings.runtime)).runtime;
+      rebuildArgs.push("--runtime", runtime);
+      return json(res,200,parseRebuildDryRun(runStmem(rebuildArgs), runtime));
     }
     if(req.method==="POST"&&action==="dry-run"){
       const body=await readJson(req),request=normalizeRebuildRequest({...body,trigger:"web"},{windowDays:1,toolPairs:15,trigger:"web"});
@@ -92,7 +95,9 @@ async function handleRebuild(req, res, url) {
       fs.writeFileSync(planFile,JSON.stringify(request.trim),{encoding:"utf8",mode:0o600});
       const rebuildArgs=["rebuild","--thread",threadId,...rebuildRequestCliArgs(request),"--plan",planFile];
       try{
-        const preview=parseRebuildDryRun(runStmem(rebuildArgs));
+        const runtime = getRebuildStrategy((configuredBinding(threadId, request.bindingId)?.provider || threadSettings.runtime)).runtime;
+        rebuildArgs.push("--runtime", runtime);
+        const preview=parseRebuildDryRun(runStmem(rebuildArgs), runtime);
         return json(res,200,{...preview,readable:readableRebuildPreview(threadId,request,preview)});
       }
       finally{fs.rmSync(dir,{recursive:true,force:true});}
@@ -112,7 +117,7 @@ async function handleRebuild(req, res, url) {
     if (req.method === "POST" && action === "queue") {
       const body = await readJson(req);
       const binding = configuredBinding(threadId, body.bindingId);
-      if ((binding?.provider || threadSettings.runtime) === "codex") return json(res, 409, { error: "Codex 不支持延时重建队列，请使用 apply 并在成功后立即重启 Codex/app-server" });
+      if (!getRebuildStrategy(binding ? binding.provider : threadSettings.runtime).supportsQueue) return json(res, 409, { error: "Codex 不支持延时重建队列，请使用 apply 并在成功后立即重启 Codex/app-server" });
       const request = normalizeRebuildRequest({ ...body, trigger: "web" }, { windowDays: 1, toolPairs: 15, trigger: "web" });
       const planDir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rebuild-queue-plan-"));
       const planFile = path.join(planDir, "plan.json");
@@ -126,7 +131,7 @@ async function handleRebuild(req, res, url) {
     if (req.method === "POST" && action === "apply") {
       const body = await readJson(req);
       const binding = configuredBinding(threadId, body.bindingId);
-      if ((binding?.provider || threadSettings.runtime) !== "codex") return json(res, 409, { error: "Claude Code 必须使用重建队列，以避免 UUID 链断裂" });
+      if (getRebuildStrategy(binding ? binding.provider : threadSettings.runtime).requiresInteractiveQueue) return json(res, 409, { error: "Claude Code 必须使用重建队列，以避免 UUID 链断裂" });
       const request = normalizeRebuildRequest({ ...body, trigger: "web" }, { windowDays: 1, toolPairs: 15, trigger: "web" });
       const planFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rebuild-plan-")), "plan.json");
       fs.writeFileSync(planFile, JSON.stringify(request.trim), "utf8");

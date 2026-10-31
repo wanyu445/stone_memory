@@ -17,7 +17,7 @@ const {
 const {
   readBindingConfig, planBindingAdd, applyBindingAdd, planBindingSwitch, applyBindingSwitch,
   planBindingPrimary, applyBindingPrimary, planBindingState, applyBindingState, migrateLegacyBinding,
-  planBindingSuccessorDiscovery, applyBindingSuccessorDiscovery,
+  planBindingSuccessorDiscovery, applyBindingSuccessorDiscovery, resolveBindingByExternalSession,
 } = require("../src/services/memory-binding-config");
 
 function parseArgs(argv) {
@@ -57,6 +57,7 @@ function parseArgs(argv) {
 function usage() {
   return `用法：
   stmem binding list --memory <记忆体ID>
+  stmem binding resolve --provider dsh --external-thread <session-id>
   stmem binding add --memory <记忆体ID> --batch-file <json> [--apply]
   stmem binding switch --memory <记忆体ID> --binding <id> [--confirmed-plan <token> --apply]
   stmem binding primary --memory <记忆体ID> --binding <id> [--apply]
@@ -86,6 +87,14 @@ function runBindingCommand(argv = process.argv.slice(3)) {
   if (["help", "--help", "-h"].includes(options.action)) {
     console.log(usage());
     return;
+  }
+  if (options.action === "resolve") {
+    const output = resolveBindingByExternalSession(
+      requireValue(options.provider, "--provider <provider>"),
+      requireValue(options.externalThreadId, "--external-thread <id>"),
+    );
+    console.log(JSON.stringify(output, null, 2));
+    return output;
   }
   if (!options.memoryId && !options.threadId) {
     const configured = listMemoryIds();
@@ -124,7 +133,23 @@ function runBindingCommand(argv = process.argv.slice(3)) {
       output = options.apply
         ? applyBindingState(options.memoryId, bindingId, options.action)
         : planBindingState(options.memoryId, bindingId, options.action);
-    } else throw new Error("新记忆体 Binding 支持 list|add|primary|switch|enable|disable|remove|migrate-legacy|discover-successors");
+    } else if (["import", "batches", "revert"].includes(options.action)) {
+      const memoryDir = path.join(getThreadDir(options.memoryId), "memory");
+      const store = new MemoryStore({ memoryDir, threadId: options.memoryId });
+      try {
+        if (options.action === "import") {
+          const bindingId = requireValue(options.bindingId, "--binding <binding-id>");
+          output = options.apply
+            ? applyBindingImport(store, bindingId, options)
+            : previewBindingImport(store, bindingId, options);
+        } else if (options.action === "batches") {
+          output = { memoryId: options.memoryId, batches: listImportBatches(store, options.bindingId) };
+        } else {
+          const id = requireValue(options.batchId, "--batch <batch-id>");
+          output = options.apply ? revertBindingImport(store, id) : previewRevertImport(store, id);
+        }
+      } finally { store.close(); }
+    } else throw new Error("新记忆体 Binding 支持 list|resolve|add|primary|switch|enable|disable|remove|migrate-legacy|discover-successors|import|batches|revert");
     console.log(JSON.stringify(output, null, 2));
     return output;
   }

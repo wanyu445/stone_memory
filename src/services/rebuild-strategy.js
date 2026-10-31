@@ -40,11 +40,24 @@ const strategies = Object.freeze({
       return { row: remove ? null : row, removed: remove ? 1 : 0 };
     },
   }),
+  dsh: Object.freeze({
+    runtime: "dsh", script: null, executionFlag: null, hostManaged: true,
+    supportsQueue: false, requiresInteractiveQueue: false, deferAtMcpStartup: false,
+    discardQueueBeforeApply: false, activeSessionGuard: false,
+    previewNextStep: "DSH 重建必须从目标桌面会话内调用 /rebuild，由宿主 Session API 提交。",
+    completionMessage: () => "DSH 重建结果由目标桌面会话直接返回。",
+    inspect() { throw new Error("DSH 上下文预览尚未接通；不能把物理 session generation 当作普通 JSONL 读取"); },
+    check() { throw new Error("DSH 完整性检查由宿主 SessionPersistence/Surface API 负责，Stone 文件检查不适用"); },
+    message() { return {}; },
+    messageKey() { return null; },
+    repair() { throw new Error("DSH 不支持 Stone 文件修复；禁止改写宿主持久化 generation"); },
+    trimToolRow() { throw new Error("DSH 不支持永久裁剪原始日志"); },
+  }),
 });
 
 function getRebuildStrategy(runtime) {
   if (typeof runtime !== "string" || !Object.hasOwn(strategies, runtime)) {
-    const error = new Error(`不支持的重建运行时：${runtime || "未指定"}；当前支持 claude、codex`);
+    const error = new Error(`不支持的重建运行时：${runtime || "未指定"}；当前支持 claude、codex、dsh`);
     error.code = "UNSUPPORTED_REBUILD_RUNTIME";
     throw error;
   }

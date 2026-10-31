@@ -38,6 +38,8 @@ function missingSessionMessage(threadId) {
 
 function integrityTarget(threadId, binding = null) {
   const runtime = resolveRebuildRuntime({ binding, configuredRuntime: getCfg("runtime", threadId) });
+  const strategy = getRebuildStrategy(runtime);
+  if (strategy.hostManaged) strategy.check([], threadId);
   const file = binding ? findThreadSessionFile(binding.sessionRoot, binding.externalThreadId) : sessionFile(threadId, runtime);
   if (!file) throw new Error(missingSessionMessage(threadId));
   return { runtime, file };
@@ -92,6 +94,7 @@ function inspectCodex(rows, cutoff, toolLimit) {
 
 function conversationDates(rows, runtime) {
   const strategy = getRebuildStrategy(runtime);
+  if (strategy.hostManaged) strategy.inspect(rows);
   const dates = new Set();
   for (const row of rows) {
     const { role, content, types = [] } = strategy.message(row);
@@ -117,13 +120,15 @@ function latestConversationDate(rows, runtime) {
 
 function buildRebuildPreview(threadId, { runtime: requestedRuntime, windowDays = 1, toolPairs = 15, binding = null, cutoffOverride = null } = {}) {
   const runtime = resolveRebuildRuntime({ runtime: requestedRuntime, binding, configuredRuntime: getCfg("runtime", threadId) });
+  const strategy = getRebuildStrategy(runtime);
+  if (strategy.hostManaged) strategy.inspect([]);
   const file = binding ? findThreadSessionFile(binding.sessionRoot, binding.externalThreadId) : sessionFile(threadId, runtime);
   if (!file) throw new Error(missingSessionMessage(threadId));
   const { rows, malformed } = readJsonl(file);
   const window = conversationWindow(rows, runtime, windowDays);
   const cutoff = /^\d{4}-\d{2}-\d{2}$/u.test(String(cutoffOverride || "")) ? cutoffOverride : window.cutoff;
   const { referenceDate, activeDates } = window;
-  const result = getRebuildStrategy(runtime).inspect(rows, cutoff, toolPairs);
+  const result = strategy.inspect(rows, cutoff, toolPairs);
   return { threadId, runtime, file, currentThreadBytes: fs.statSync(file).size, windowDays, toolPairs, referenceDate, cutoff, activeDates, malformed, ...result };
 }
 
@@ -176,6 +181,7 @@ function checkCodex(rows, threadId) {
 
 function checkIntegrityFile(file,runtime,threadId=path.basename(file)) {
   const strategy = getRebuildStrategy(runtime);
+  if (strategy.hostManaged) strategy.check([], threadId);
   const { rows, malformed } = readJsonl(file);
   const details = strategy.check(rows, threadId);
   const issues = malformed + Object.entries(details).filter(([key]) => !["threadId", "runtime", "acceptedRebuildBoundaries"].includes(key)).reduce((sum, [, value]) => sum + value, 0);

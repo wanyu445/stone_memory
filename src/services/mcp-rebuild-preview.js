@@ -33,6 +33,7 @@ function buildMcpRebuildRequest(resolved, args = {}) {
 function buildMcpRebuildPreviewArgs(cli, resolved, args = {}) {
   if (!cli || !resolved?.threadId) throw new Error("thread rebuild preview requires a CLI and thread");
   const strategy = getRebuildStrategy(resolved.runtime);
+  if (strategy.hostManaged) throw new Error("DSH 重建必须从目标桌面会话内调用 /rebuild");
   const request = buildMcpRebuildRequest(resolved, args);
   const result = [
     cli,
@@ -52,8 +53,10 @@ function buildMcpRebuildQueueArgs(cli, resolved, args = {}) {
 }
 
 function buildMcpRebuildExecuteArgs(cli, resolved, args = {}) {
+  const strategy = getRebuildStrategy(resolved.runtime);
+  if (!strategy.executionFlag) throw new Error("DSH 重建必须从目标桌面会话内调用 /rebuild");
   const result = buildMcpRebuildPreviewArgs(cli, resolved, args);
-  result.push(getRebuildStrategy(resolved.runtime).executionFlag);
+  result.push(strategy.executionFlag);
   return result;
 }
 

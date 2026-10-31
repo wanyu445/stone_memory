@@ -1,8 +1,9 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { getMemoryContext, listMemoryIds, loadConfig } = require("../config");
+const { getMemoryContext, getMemoryRuntimeConfig, listMemoryIds, loadConfig } = require("../config");
 const { findThreadSessionFile, listCodexSuccessors, resolveThreadSession, runtimeSessionMeta } = require("../lib/thread-session-file");
+const { findDshSessionArtifact } = require("../lib/dsh-session-storage");
 const { MemoryStore } = require("../storage/memory-store");
 const { openDatabase } = require("../storage/database");
 const { addBinding: registerBinding } = require("./memory-bindings");
@@ -11,11 +12,25 @@ const { saveConfig } = require("./thread-setup");
 const { rebalanceWatcherBindings } = require("./watcher-bindings");
 const { associateRebuildStateWithBinding, unscopedRebuildState } = require("./rebuild-log");
 
-const PROVIDERS = new Set(["claude", "codex"]);
+const PROVIDERS = new Set(["claude", "codex", "dsh"]);
 const MODES = new Set(["primary", "parallel", "child", "import_only"]);
 
 function bindingId(memoryId, provider, externalThreadId) {
   return `binding_${crypto.createHash("sha256").update(`${memoryId}\0${provider}\0${externalThreadId}`).digest("hex").slice(0, 20)}`;
+}
+
+function resolveBindingSource(binding) {
+  if (binding.provider === "dsh") {
+    const resolved = findDshSessionArtifact(binding.sessionRoot, binding.externalThreadId);
+    return resolved ? {
+      resolvedThreadFile: null,
+      resolvedSessionArtifact: resolved.file,
+      resolvedSessionDir: resolved.sessionDir,
+      sessionFormatVersion: resolved.version,
+    } : null;
+  }
+  const resolvedThreadFile = findThreadSessionFile(binding.sessionRoot, binding.externalThreadId);
+  return resolvedThreadFile ? { resolvedThreadFile } : null;
 }
 
 function bindingFile(memoryId) {
@@ -35,17 +50,23 @@ function validateBindingInput(memoryId, input = {}) {
   const unknown = Object.keys(input).filter(key => !["provider", "externalThreadId", "sessionRoot", "mode", "enabled"].includes(key));
   if (unknown.length) throw new Error(`不支持的 Binding 字段：${unknown.join("、")}`);
   const provider = String(input.provider || "").trim().toLowerCase();
-  if (!PROVIDERS.has(provider)) throw new Error("Binding provider 必须是 claude 或 codex");
+  if (!PROVIDERS.has(provider)) throw new Error("Binding provider 必须是 claude、codex 或 dsh");
   const externalThreadId = String(input.externalThreadId || "").trim();
-  if (!externalThreadId || !/^[A-Za-z0-9._:-]+$/u.test(externalThreadId)) throw new Error("需要填写合法的外部线程 ID");
+  const validExternalId = provider === "dsh"
+    ? externalThreadId.length > 0 && externalThreadId.length <= 1024 && !/[\u0000-\u001F\u007F]/u.test(externalThreadId)
+    : /^[A-Za-z0-9._:-]+$/u.test(externalThreadId);
+  if (!validExternalId) throw new Error("需要填写合法的外部线程 ID");
   const rawRoot = String(input.sessionRoot || "").trim();
   const sessionRoot = path.resolve(rawRoot || ".");
   if (!rawRoot || !fs.existsSync(sessionRoot) || !fs.statSync(sessionRoot).isDirectory()) throw new Error(`线程搜索目录不存在：${sessionRoot}`);
-  const resolvedThreadFile = findThreadSessionFile(sessionRoot, externalThreadId);
-  if (!resolvedThreadFile) throw new Error(`在指定目录中找不到线程 ${externalThreadId} 的 JSONL 文件`);
+  const resolved = resolveBindingSource({ provider, sessionRoot, externalThreadId });
+  if (!resolved) {
+    if (provider === "dsh") throw new Error(`在指定 DSH 存储根目录中找不到 session ${externalThreadId} 的持久化 generation`);
+    throw new Error(`在指定目录中找不到线程 ${externalThreadId} 的 JSONL 文件`);
+  }
   const mode = String(input.mode || "parallel").trim();
   if (!MODES.has(mode)) throw new Error(`不支持的 Binding 模式：${mode}`);
-  return { id: bindingId(memoryId, provider, externalThreadId), memoryId, provider, externalThreadId, sessionRoot, resolvedThreadFile, mode, enabled: input.enabled !== false };
+  return { id: bindingId(memoryId, provider, externalThreadId), memoryId, provider, externalThreadId, sessionRoot, ...resolved, mode, enabled: input.enabled !== false };
 }
 
 function planBindingAdd(memoryId, input) {
@@ -83,6 +104,7 @@ function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
   const originalWatcher = fs.readFileSync(watcherFile, "utf8");
   const originalRegistry = loadConfig();
   const firstBinding = config.bindings.length === 0;
+  const autoEnableWatcher = firstBinding && binding.provider !== "dsh";
   const memoryDir = path.join(context.root, "memory");
   const probe = openDatabase(memoryDir);
   const threadExisted = !!probe.prepare("SELECT 1 FROM threads WHERE id=?").get(memoryId);
@@ -93,7 +115,7 @@ function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
       writeJson(file, next);
       store.registerThread({ runtime: binding.provider, purpose: null, label: null });
       const storedBinding = next.bindings.find(item => item.id === binding.id);
-      registerBinding(store, { provider: binding.provider, externalThreadId: binding.externalThreadId, threadFile: binding.resolvedThreadFile, mode: next.primaryBindingId === binding.id ? "primary" : binding.mode, enabled: storedBinding?.enabled !== false });
+      registerBinding(store, { id: binding.id, provider: binding.provider, externalThreadId: binding.externalThreadId, threadFile: binding.resolvedThreadFile || null, mode: next.primaryBindingId === binding.id ? "primary" : binding.mode, enabled: storedBinding?.enabled !== false });
       for (const stoppedId of capacity.stoppedBindingIds) {
         const stopped = next.bindings.find(item => item.id === stoppedId);
         if (!stopped) continue;
@@ -113,7 +135,7 @@ function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
         };
         saveConfig(registry);
       }
-      if (firstBinding && !preserveWatcher) {
+      if (autoEnableWatcher && !preserveWatcher) {
         const watcher = JSON.parse(originalWatcher);
         writeJson(watcherFile, {
           ...watcher,
@@ -135,7 +157,7 @@ function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
   }
   const createdBinding = next.bindings.find(item => item.id === binding.id);
   if (next.primaryBindingId === binding.id) associateRebuildStateWithBinding(memoryId, binding.id);
-  return { applied: true, changed: true, binding: createdBinding, config: next, stoppedBindingIds: capacity.stoppedBindingIds, automationEnabled: firstBinding };
+  return { applied: true, changed: true, binding: createdBinding, config: next, stoppedBindingIds: capacity.stoppedBindingIds, automationEnabled: autoEnableWatcher };
 }
 
 function legacyBindingInput(memoryId) {
@@ -181,6 +203,7 @@ function planBindingSuccessorDiscovery(memoryId) {
     roots.get(key).externalThreadIds.push(binding.externalThreadId);
   }
   for (const { provider, sessionRoot, externalThreadIds } of roots.values()) {
+    if (provider === "dsh") continue;
     const successors = provider === "codex"
       ? listCodexSuccessors(sessionRoot, externalThreadIds)
       : externalThreadIds.flatMap(externalThreadId => {
@@ -278,14 +301,43 @@ function getConfiguredBinding(memoryId, id) {
   return binding;
 }
 
+function resolveBindingByExternalSession(provider, externalThreadId) {
+  const normalizedProvider = String(provider || "").trim().toLowerCase();
+  const normalizedSession = String(externalThreadId || "").trim();
+  if (!PROVIDERS.has(normalizedProvider)) throw new Error(`不支持的 Binding provider：${normalizedProvider || "未指定"}`);
+  if (!normalizedSession) throw new Error("缺少外部 session ID");
+  const matches = [];
+  for (const memoryId of listMemoryIds()) {
+    let config;
+    try { config = readBindingConfig(memoryId); } catch { continue; }
+    for (const binding of config.bindings) {
+      if (binding.provider === normalizedProvider && binding.externalThreadId === normalizedSession) {
+        matches.push({ memoryId, bindingId: binding.id, binding, primary: config.primaryBindingId === binding.id });
+      }
+    }
+  }
+  if (!matches.length) throw new Error(`当前 ${normalizedProvider} session 尚未绑定 Stone Memory：${normalizedSession}`);
+  if (matches.length > 1) throw new Error(`当前 ${normalizedProvider} session 匹配多个 Binding，拒绝猜测目标记忆体`);
+  const match = matches[0];
+  const runtime = getMemoryRuntimeConfig(match.memoryId);
+  return {
+    ...match,
+    rebuild: {
+      windowDays: runtime.windowDays || 1,
+      keepToolPairs: runtime.keepToolPairs ?? 15,
+      contextWindowTokens: runtime.contextWindowTokens ?? null,
+    },
+  };
+}
+
 function resolvePrimaryBinding(memoryId, { requireFile = true } = {}) {
   const config = readBindingConfig(memoryId);
   if (!config.primaryBindingId) throw new Error("记忆体尚未设置主窗口 Binding");
   const binding = config.bindings.find(item => item.id === config.primaryBindingId);
   if (!binding) throw new Error("主窗口 Binding 不存在");
-  const resolvedThreadFile = findThreadSessionFile(binding.sessionRoot, binding.externalThreadId);
-  if (requireFile && !resolvedThreadFile) throw new Error(`主窗口文件已失效：找不到线程 ${binding.externalThreadId}`);
-  return { ...binding, resolvedThreadFile: resolvedThreadFile || null, bindingRevision: config.revision };
+  const resolved = resolveBindingSource(binding);
+  if (requireFile && !resolved) throw new Error(`主窗口持久化来源已失效：找不到线程/session ${binding.externalThreadId}`);
+  return { ...binding, ...(resolved || { resolvedThreadFile: null }), bindingRevision: config.revision };
 }
 
 function switchToken(memoryId, config, binding, file) {
@@ -300,6 +352,7 @@ function planBindingSwitch(memoryId, id) {
   const config = readBindingConfig(memoryId);
   const binding = getConfiguredBinding(memoryId, id);
   if (binding.enabled === false) throw new Error("不能切换到已停用的 Binding");
+  if (binding.provider === "dsh") throw new Error("DSH Binding 不能走文件备份/替换式 switch；请使用 primary 设置主 Binding，重建由 DSH 宿主 Session API 提交");
   const resolvedThreadFile = findThreadSessionFile(binding.sessionRoot, binding.externalThreadId);
   if (!resolvedThreadFile) throw new Error(`目标窗口已失效：找不到线程 ${binding.externalThreadId}`);
   return {
@@ -450,7 +503,7 @@ function applyBindingState(memoryId, id, action) {
 
 module.exports = {
   bindingId, readBindingConfig, validateBindingInput, planBindingAdd, applyBindingAdd,
-  getConfiguredBinding, resolvePrimaryBinding, planBindingSwitch, applyBindingSwitch,
+  getConfiguredBinding, resolveBindingByExternalSession, resolveBindingSource, resolvePrimaryBinding, planBindingSwitch, applyBindingSwitch,
   planBindingPrimary, applyBindingPrimary,
   planBindingState, applyBindingState,
   migrateLegacyBinding, planBindingSuccessorDiscovery, applyBindingSuccessorDiscovery,

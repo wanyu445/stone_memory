@@ -21,12 +21,11 @@ function readPlan(planFile) {
 
 function resolveRebuildBinding(memoryId, id) {
   if (!id) return null;
-  const { getConfiguredBinding } = require("../src/services/memory-binding-config");
-  const { findThreadSessionFile } = require("../src/lib/thread-session-file");
+  const { getConfiguredBinding, resolveBindingSource } = require("../src/services/memory-binding-config");
   const binding = getConfiguredBinding(memoryId, id);
-  const resolvedThreadFile = findThreadSessionFile(binding.sessionRoot, binding.externalThreadId);
-  if (!resolvedThreadFile) throw new Error(`Binding 线程文件已失效：${binding.externalThreadId}`);
-  return { ...binding, resolvedThreadFile };
+  const resolved = resolveBindingSource(binding);
+  if (!resolved) throw new Error(`Binding 持久化来源已失效：${binding.externalThreadId}`);
+  return { ...binding, ...resolved };
 }
 
 function requestFromArgs(args, threadId, getCfg) {
@@ -48,6 +47,7 @@ function requestFromArgs(args, threadId, getCfg) {
 
 function runRuntimeRebuild({ runtime, threadId, summary, context, trim, trigger, planFile = "", apply = false, binding = null }) {
   const strategy = getRebuildStrategy(runtime);
+  if (strategy.hostManaged) throw new Error("DSH rebuild 必须从目标桌面会话内执行 /rebuild，由宿主 Session API 提交；stmem 不会直接改写 DSH generation");
   if (apply && planFile) {
     const { permanentlyTrimThread } = require("../src/services/rebuild-workbench");
     const trimmed = permanentlyTrimThread(threadId, readPlan(planFile), binding);
@@ -170,9 +170,19 @@ function main() {
   const binding = resolveRebuildBinding(threadId, bindingId);
   const runtime = resolveRebuildRuntime({ runtime: valueAfter(args, "--runtime") ?? undefined, binding, configuredRuntime: getCfg("runtime", threadId) });
   const strategy = getRebuildStrategy(runtime);
+  if (args.includes("--dsh-host-plan")) {
+    if (!strategy.hostManaged || !binding || binding.provider !== "dsh") throw new Error("--dsh-host-plan 只接受明确的 DSH Binding");
+    const result = require("../src/services/dsh-rebuild-plan").buildDshMemoryPlan(threadId, {
+      cutoffDate: valueAfter(args, "--cutoff"),
+      summaryLimit: valueAfter(args, "--summary-limit") || 0,
+      minImportance: valueAfter(args, "--min-importance") || 0,
+    });
+    console.log(JSON.stringify({ ...result, bindingId: binding.id, externalThreadId: binding.externalThreadId }, null, 2));
+    return;
+  }
   if (args.includes("--queue")) {
     if (!strategy.supportsQueue) {
-      console.error("Codex 不支持 rebuild queue：请使用 --apply，并在成功后立即完全重启 Codex/app-server");
+      console.error(`${runtime} 不支持 rebuild queue${runtime === "codex" ? "：请使用 --apply，并在成功后立即完全重启 Codex/app-server" : ""}`);
       process.exit(1);
     }
     const request = enqueueRebuild(requestFromArgs(args, threadId, getCfg));

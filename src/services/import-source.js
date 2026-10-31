@@ -3,6 +3,7 @@ const path = require("path");
 const Database = require("better-sqlite3");
 const { parseThreadMessages, beijingDateKey, internalRecordReason } = require("./thread-ingest");
 const { normalizeThreadMessage } = require("../lib/thread-message");
+const { isDshHeader, readDshExport } = require("./dsh-session-log");
 
 const FIELD_CANDIDATES = {
   time: ["timestamp", "created_at", "createdAt", "date", "time"],
@@ -128,6 +129,15 @@ function parseClaudeConversations(data) {
 
 function parseJsonRows(filePath) {
   const raw = fs.readFileSync(filePath, "utf8");
+  const lines = raw.split("\n").filter(line => line.trim());
+  let first;
+  try { first = JSON.parse(lines[0] || "null"); } catch {}
+  if (isDshHeader(first)) {
+    return { rows: lines.map((line, index) => {
+      try { return JSON.parse(line); }
+      catch { throw new Error(`DSH 导出第 ${index + 1} 行不是完整 JSON，拒绝部分导入`); }
+    }), format: "dsh" };
+  }
   try {
     const data = JSON.parse(raw);
     const sample = Array.isArray(data) ? data.find(item => item && typeof item === "object") : data;
@@ -164,6 +174,26 @@ function readImportSource({ filePath, table, timeField, roleField, contentField 
   const ext = path.extname(filePath).toLowerCase();
   const sqlite = [".db", ".sqlite", ".sqlite3"].includes(ext);
   const source = sqlite ? { ...readSqlite(filePath, table), format: "sqlite" } : { ...parseJsonRows(filePath), table: null };
+  if (!sqlite && isDshHeader(source.rows[0])) {
+    if (timeField || roleField || contentField) throw new Error("DSH 逻辑日志不接受字段重映射");
+    const { header, records } = readDshExport(source.rows);
+    const roles = {}, filteredReasons = {}, dates = [];
+    let valid = 0, filtered = 0;
+    for (const record of records) {
+      if (record.excludedReason) {
+        filtered++;
+        filteredReasons[record.excludedReason] = (filteredReasons[record.excludedReason] || 0) + 1;
+      } else {
+        valid++;
+        roles[record.message.type] = (roles[record.message.type] || 0) + 1;
+        dates.push(beijingDateKey(record.message.timestamp));
+      }
+    }
+    dates.sort();
+    return { records, preview: { format: "dsh", sessionId: header.id, sessionVersion: header.version,
+      table: null, totalRows: records.length, valid, invalid: 0, filtered, filteredReasons, roles,
+      firstDate: dates[0] || null, lastDate: dates.at(-1) || null, detectedFields: [] } };
+  }
   const mapping = { time: timeField, role: roleField, content: contentField };
   const records = [];
   const detected = new Set();

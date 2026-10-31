@@ -16,7 +16,7 @@ test("target Binding wins over memory default, but explicit conflicting runtime 
 });
 
 test("unknown and missing runtimes cannot fall through to Claude at any rebuild boundary", () => {
-  for (const runtime of [undefined, "", "dsh", "typo", "constructor", "__proto__"]) {
+  for (const runtime of [undefined, "", "typo", "constructor", "__proto__"]) {
     const unsupported = { code: "UNSUPPORTED_REBUILD_RUNTIME" };
     assert.throws(() => getRebuildStrategy(runtime), unsupported);
     assert.throws(() => conversationDates([], runtime), unsupported);
@@ -28,13 +28,23 @@ test("unknown and missing runtimes cannot fall through to Claude at any rebuild 
   }
 });
 
+test("DSH is explicit host-managed runtime and never falls into file or queue execution", () => {
+  const strategy = getRebuildStrategy("dsh");
+  assert.equal(strategy.hostManaged, true);
+  assert.equal(strategy.supportsQueue, false);
+  assert.equal(resolveRebuildRuntime({ binding: { provider: "dsh" }, configuredRuntime: "claude" }), "dsh");
+  assert.throws(() => checkIntegrityFile("/not-a-real-session", "dsh"), /SessionPersistence/);
+  assert.throws(() => buildMcpRebuildPreviewArgs("/bin/stmem", { threadId: "memory", runtime: "dsh" }), /桌面会话/);
+  assert.throws(() => buildMcpRebuildExecuteArgs("/bin/stmem", { threadId: "memory", runtime: "dsh" }), /桌面会话/);
+});
+
 test("unsupported repair rejects before creating a backup or rewriting a file", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-strategy-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "session.jsonl");
   const original = '{"type":"unknown"}\n';
   fs.writeFileSync(file, original);
-  assert.throws(() => repairIntegrityFile(file, "dsh"), { code: "UNSUPPORTED_REBUILD_RUNTIME" });
+  assert.throws(() => repairIntegrityFile(file, "dsh"), /SessionPersistence/);
   assert.equal(fs.readFileSync(file, "utf8"), original);
   assert.deepEqual(fs.readdirSync(dir), ["session.jsonl"]);
 });

@@ -38,10 +38,12 @@ test("DSH host plan reuses Stone hidden filtering, rules and retain-anchor safet
   assert.equal(plan.injectedFeelings, 1);
   assert.equal(plan.retainAnchorCount, 1);
   assert.equal(plan.blockers[0].code, "retain_anchor_restore_required");
+  assert.equal(plan.blockers[0].date, "2026-10-29");
   assert.ok(plan.rules.includes("tone.md"));
   assert.match(plan.content, /用户确认了 DSH 接入策略/);
   assert.doesNotMatch(plan.content, /窗口内摘要不重复注入/);
   assert.doesNotMatch(plan.content, /需要保留这段真实原文/);
+  assert.match(plan.retainAnchorContent, /需要保留这段真实原文/);
   assert.match(plan.content, /保持直接、清楚/);
   assert.equal(plan.contentFingerprint.length, 64);
 });

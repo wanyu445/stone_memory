@@ -62,16 +62,54 @@ test("DSH publishes the exact current session identity for Stone MCP calls", asy
   assert.match(text, /Use \/rebuild, not the MCP rebuild tools/);
 });
 
-test("DSH backend resolves the invoking session and archives through the formal CLI without claiming rebuild", async () => {
+function fakeSession(events) {
+  const log = [...events];
+  const session = {
+    id: "dsh-session-1", seq: log.length,
+    surface: { nodes: log.map(event => event.seq), contentGeneration: log.length, replaceGeneration: 0 },
+    eventAt(seq) { return log[seq]; },
+    deriveEventMessage(event) { return event.type === "user/message" ? event.data : event.data.message; },
+    append(type, data, intent) {
+      const event = { type, seq: log.length, time: Date.now(), data, ...intent };
+      if (intent.surfaceOp === "append") this.surface.nodes.push(event.seq);
+      else {
+        const start = this.surface.nodes.indexOf(intent.surfaceOp.startSeq);
+        const end = this.surface.nodes.indexOf(intent.surfaceOp.endSeq);
+        assert.ok(start >= 0 && end >= start);
+        assert.deepEqual(intent.sourceEventSeqs, this.surface.nodes.slice(start, end + 1));
+        this.surface.nodes.splice(start, end - start + 1, event.seq);
+        this.surface.replaceGeneration++;
+      }
+      this.surface.contentGeneration++;
+      log.push(event);
+      this.seq = log.length;
+      return event;
+    },
+  };
+  return session;
+}
+
+function maintenanceAgent(session) {
+  return {
+    session, maintenanceCalls: 0,
+    async runMaintenance(task) {
+      this.maintenanceCalls++;
+      return task(new AbortController().signal);
+    },
+  };
+}
+
+test("DSH backend archives, injects source-Binding retain summaries, and commits Surface Replace", async () => {
   const { createStoneRebuildBackend } = await import("../integrations/dsh/command-rebuild/stone-backend.js");
   const calls = [];
+  let flushes = 0;
   const ctx = {
     get(key) {
       if (key === "sessionQuery") return {
         async readSession(id) {
           assert.equal(id, "dsh-session-1");
           return {
-            session: { version: 4, id, createdAt: 1, isSeeded: false },
+            session: { version: 4, id, createdAt: Date.parse("2026-10-30T00:00:00Z"), isSeeded: false },
             events: [{ type: "user/message", seq: 0, time: 2, data: { role: "user", content: [{ type: "text", text: "hello" }], source: { kind: "user" } } }],
           };
         },
@@ -80,6 +118,7 @@ test("DSH backend resolves the invoking session and archives through the formal 
         measure() { return { totalTokens: 90, nodes: [{ seq: 0, tokens: 30 }, { seq: 1, tokens: 40 }] }; },
         estimateMessage() { return 12; },
       };
+      if (key === "sessions") return { async flush(value) { assert.equal(value.id, "dsh-session-1"); flushes++; } };
     },
   };
   const backend = createStoneRebuildBackend(ctx, {
@@ -92,30 +131,87 @@ test("DSH backend resolves the invoking session and archives through the formal 
         return "同步完成: incremental 读取 1 个 DSH 逻辑事件，archive +1 条，full +1 条（1 天）";
       }
       assert.deepEqual(args.slice(0, 2), ["rebuild", "--memory"]);
-      return JSON.stringify({ injectedFeelings: 2, rules: ["rule.md"], contentBytes: 128, blockers: [], content: "memory" });
+      return JSON.stringify({
+        injectedFeelings: 2, rules: ["rule.md"], contentBytes: 128, content: "memory",
+        retainAnchorContent: "<memory_context>old Claude anchor summary</memory_context>",
+        blockers: [{ code: "retain_anchor_restore_required", feelingId: "old-anchor", date: "2026-10-29", message: "restore old anchor" }],
+      });
     },
   });
   const surfaceEvents = [
     { type: "user/message", seq: 0, time: Date.parse("2026-10-30T00:00:00Z"), data: { role: "user", content: [{ type: "text", text: "old" }], source: { kind: "user" } } },
     { type: "assistant/message", seq: 1, time: Date.parse("2026-10-31T00:00:00Z"), data: { message: { role: "assistant", content: [{ type: "text", text: "new" }], source: { kind: "model", provider: "test", model: "test" } } } },
   ];
-  const session = {
-    id: "dsh-session-1", seq: surfaceEvents.length,
-    surface: { nodes: [0, 1], contentGeneration: 2, replaceGeneration: 0 },
-    eventAt(seq) { return surfaceEvents[seq]; },
-    deriveEventMessage(event) { return event.type === "user/message" ? event.data : event.data.message; },
-  };
+  const session = fakeSession(surfaceEvents);
+  const agent = maintenanceAgent(session);
   const result = await backend.rebuildDefault({
-    runtime: "dsh", agent: { session }, signal: new AbortController().signal,
+    runtime: "dsh", agent, signal: new AbortController().signal,
   });
-  assert.equal(result.kind, "error");
+  assert.equal(result.kind, "success");
   assert.match(result.text, /统一 stmem sync/);
   assert.match(result.text, /archive \+1 条，full \+1 条/);
-  assert.match(result.text, /本次没有重建模型上下文/);
-  assert.match(result.text, /替换 surface seq 0-0/);
-  assert.match(result.text, /注入 2 条记忆、1 条规则/);
+  assert.match(result.text, /已用 checkpoint 替换 DSH surface seq 0-0/);
+  assert.match(result.text, /注入 2 条普通记忆、1 条来源 Binding 锚点摘要、1 条规则/);
   assert.match(result.text, /预算估算 72 tokens；配置上限 1000/);
+  assert.equal(agent.maintenanceCalls, 1);
+  assert.equal(flushes, 1);
+  assert.deepEqual(session.surface.nodes, [2, 1]);
+  assert.equal(session.surface.replaceGeneration, 1);
+  const checkpoint = session.eventAt(2);
+  assert.equal(checkpoint.type, "user/message");
+  assert.deepEqual(checkpoint.surfaceOp, { op: "replace", startSeq: 0, endSeq: 0 });
+  assert.deepEqual(checkpoint.sourceEventSeqs, [0]);
+  assert.equal(checkpoint.data.source.kind, "stone-memory");
+  assert.match(checkpoint.data.content[0].text, /old Claude anchor summary/);
+  assert.match(checkpoint.data.source.contentFingerprint, /^[0-9a-f]{64}$/);
   assert.deepEqual(calls[0], ["binding", "resolve", "--provider", "dsh", "--external-thread", "dsh-session-1"]);
   assert.deepEqual(calls[1].slice(0, 5), ["sync", "--memory", "memory-1", "--binding", "binding-1"]);
   assert.deepEqual(calls[2].slice(0, 5), ["rebuild", "--memory", "memory-1", "--binding", "binding-1"]);
+});
+
+test("DSH backend keeps a possible current-session retain anchor as a hard blocker", async () => {
+  const { createStoneRebuildBackend } = await import("../integrations/dsh/command-rebuild/stone-backend.js");
+  const createdAt = Date.parse("2026-10-30T00:00:00Z");
+  const session = fakeSession([
+    { type: "user/message", seq: 0, time: createdAt, data: { role: "user", content: [{ type: "text", text: "old" }], source: { kind: "user" } } },
+    { type: "assistant/message", seq: 1, time: Date.parse("2026-10-31T00:00:00Z"), data: { message: { role: "assistant", content: [{ type: "text", text: "new" }], source: { kind: "model" } } } },
+  ]);
+  const ctx = { get(key) {
+    if (key === "sessionQuery") return { async readSession(id) { return { session: { version: 4, id, createdAt, isSeeded: false }, events: [] }; } };
+    if (key === "tokenMeter") return null;
+  } };
+  const backend = createStoneRebuildBackend(ctx, { async runCli(args) {
+    if (args[0] === "binding") return JSON.stringify({ memoryId: "memory-1", bindingId: "binding-1", binding: { enabled: true }, rebuild: { windowDays: 1, keepToolPairs: 0 } });
+    if (args[0] === "sync") return "已是最新";
+    return JSON.stringify({
+      injectedFeelings: 0, rules: [], content: "", retainAnchorContent: "current summary",
+      blockers: [{ code: "retain_anchor_restore_required", feelingId: "current-anchor", date: "2026-10-30", message: "current anchor needs original messages" }],
+    });
+  } });
+  const result = await backend.rebuildDefault({ runtime: "dsh", agent: maintenanceAgent(session), signal: new AbortController().signal });
+  assert.equal(result.kind, "error");
+  assert.match(result.text, /current anchor needs original messages/);
+  assert.match(result.text, /本次没有改写 DSH surface/);
+  assert.equal(session.seq, 2);
+  assert.deepEqual(session.surface.nodes, [0, 1]);
+});
+
+test("Stone checkpoint is replaced on repeated no-range rebuilds instead of accumulating", async () => {
+  const { commitStoneSurface } = await import("../integrations/dsh/command-rebuild/stone-backend.js");
+  const session = fakeSession([
+    { type: "user/message", seq: 0, time: Date.now(), data: { role: "user", content: [{ type: "text", text: "recent" }], source: { kind: "user" } } },
+  ]);
+  let flushes = 0;
+  const ctx = { get(key) { if (key === "sessions") return { async flush() { flushes++; } }; } };
+  const target = { memoryId: "memory-1", bindingId: "binding-1" };
+  const noRange = { range: null, shadowedSeqs: [] };
+  const first = await commitStoneSurface(ctx, session, target, noRange, "first", "a".repeat(64));
+  const second = await commitStoneSurface(ctx, session, target, noRange, "second", "b".repeat(64));
+  assert.equal(first.action, "append");
+  assert.equal(second.action, "replace");
+  assert.deepEqual(second.range, { startSeq: 1, endSeq: 1 });
+  assert.deepEqual(session.surface.nodes, [0, 2]);
+  assert.equal(session.eventAt(1).data.content[0].text, "first");
+  assert.equal(session.eventAt(2).data.content[0].text, "second");
+  assert.equal(flushes, 2);
 });

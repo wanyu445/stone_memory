@@ -19,6 +19,7 @@ function buildDshMemoryPlan(memoryId, { cutoffDate, summaryLimit = 0, minImporta
   const retainFeelings = selection.selected.filter(feeling => retainMap[feeling.id]);
   const injectable = selection.selected.filter(feeling => !retainMap[feeling.id]);
   const memoryBlocks = buildMemoryBlocks(injectable, getCfg("user", memoryId, "用户"));
+  const retainAnchorBlocks = buildMemoryBlocks(retainFeelings, getCfg("user", memoryId, "用户"));
   const rules = listRules(memoryId).filter(rule => rule.injected && rule.content.trim());
   const sections = [];
   for (const rule of rules) sections.push(`<!-- stmem-rule: ${rule.name} -->\n${rule.content.trim()}`);
@@ -29,6 +30,7 @@ function buildDshMemoryPlan(memoryId, { cutoffDate, summaryLimit = 0, minImporta
   const blockers = retainFeelings.map(feeling => ({
     code: "retain_anchor_restore_required",
     feelingId: feeling.id,
+    date: feeling.date || null,
     message: `原文锚点 ${feeling.id} 位于保留窗口之前，必须从完整历史恢复原角色消息`,
   }));
   return {
@@ -41,6 +43,7 @@ function buildDshMemoryPlan(memoryId, { cutoffDate, summaryLimit = 0, minImporta
     rules: rules.map(rule => rule.name),
     memoryBlockCount: memoryBlocks.length,
     retainAnchorCount: retainFeelings.length,
+    retainAnchorContent: retainAnchorBlocks.map(block => block.text).join("\n\n"),
     blockers,
     content,
     contentFingerprint: crypto.createHash("sha256").update(content).digest("hex"),

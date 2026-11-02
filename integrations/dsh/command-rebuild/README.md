@@ -46,9 +46,9 @@ dsh plugin --profile desktop add /home/eurus/stone_memory/integrations/dsh/comma
 
 ## `/rebuild` 当前状态
 
-`/rebuild` 会先用同一条 `stmem sync` 通路把当前 session 补齐到 archive/full，再读取 Stone 默认窗口和工具配对配置并生成只读计划。
+`/rebuild` 会在 DSH Agent 的 maintenance 锁内，先用同一条 `stmem sync` 通路把当前 session 补齐到 archive/full，再读取 Stone 默认窗口和工具配对配置。计划无阻断且预算未超限时，通过官方 `Session.append(..., { surfaceOp: { op: "replace" } })` 写入 Stone checkpoint，并 flush 当前 session。
 
-DSH Surface Replace 写回仍未实现，所以命令会明确返回错误并说明“本次没有重建模型上下文”；它不会把只读计划伪装成已经重建成功，也不会再创建一次性 `binding import` 批次。
+明确早于当前 DSH session 创建日的 retain 锚点属于来源 Binding：原始角色消息继续保存在 Stone archive / 原 Claude Binding，DSH checkpoint 注入对应摘要，不会谎称原消息已经复制进 DSH。无法证明早于当前 DSH session 的 retain 锚点仍然阻断，防止误删 DSH 本地原文。重复执行会替换现有 Stone checkpoint；被替换事件仍保留在 DSH append-only 日志中。
 
 ## 验证
 

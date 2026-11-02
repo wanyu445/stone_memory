@@ -17,7 +17,10 @@ const { Session } = require(path.join(root, '@deepseek-ai/dsh-session'));
     const fiber = ctx.plugin(plugin);
     await fiber.await();
     const session = Session.create('stone-smoke');
-    const agent = { ctx, session };
+    const agent = {
+      ctx, session,
+      runMaintenance(task) { return task(new AbortController().signal); },
+    };
     assert.ok(ctx.commands.list(agent).some(command => command.name === 'rebuild'));
     const command = ctx.commands.find(agent, 'rebuild');
     const result = await command.handler({ agent, rawInput: '', commandId: 'smoke-command', signal: new AbortController().signal });

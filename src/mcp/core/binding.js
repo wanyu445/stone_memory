@@ -1,5 +1,6 @@
 const { fs, path, os, execFileSync, PROJECT_ROOT, listMemories } = require("./shared");
 const { findThreadSessionFile } = require("../../lib/thread-session-file");
+const { findDshSessionArtifact } = require("../../lib/dsh-session-storage");
 
 function resolveBindTarget(value) {
   const requested = String(value || "").trim();
@@ -24,12 +25,17 @@ function currentBindingSession(input = {}, env = process.env) {
   const requestProvider = String(input.provider || "").trim().toLowerCase();
   const explicitProvider = requestProvider || String(env.STMEM_CURRENT_PROVIDER || "").trim().toLowerCase();
   const provider = explicitProvider || (codexThread ? "codex" : claudeThread ? "claude" : "");
-  if (!new Set(["codex", "claude"]).has(provider)) throw new Error("无法识别当前窗口属于 Codex 还是 Claude Code；请在 Bind 请求中传入 provider");
+  if (!new Set(["codex", "claude", "dsh"]).has(provider)) throw new Error("无法识别当前窗口属于 Codex、Claude Code 还是 DSH；请在 Bind 请求中传入 provider");
   const explicitRoot = String(env.STMEM_CURRENT_SESSION_ROOT || "").trim();
   const sessionRoot = explicitRoot || (provider === "codex"
     ? path.join(env.CODEX_HOME || path.join(os.homedir(), ".codex"), "sessions")
-    : path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects"));
-  if (!findThreadSessionFile(sessionRoot, externalThreadId)) throw new Error(`无法验证当前窗口：在 ${sessionRoot} 中找不到线程 ${externalThreadId} 的会话文件`);
+    : provider === "dsh"
+      ? path.join(env.DSH_HOME || path.join(os.homedir(), ".dsh"), "sessions")
+      : path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects"));
+  const artifact = provider === "dsh"
+    ? findDshSessionArtifact(sessionRoot, externalThreadId)
+    : findThreadSessionFile(sessionRoot, externalThreadId);
+  if (!artifact) throw new Error(`无法验证当前窗口：在 ${sessionRoot} 中找不到线程 ${externalThreadId} 的会话文件`);
   return { provider, externalThreadId, sessionRoot };
 }
 

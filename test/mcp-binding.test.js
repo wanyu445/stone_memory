@@ -94,6 +94,28 @@ test("MCP bind accepts per-call thread identity when the server process has no s
   assert.equal(bindings.bindings[0].externalThreadId, "request-window");
 });
 
+test("MCP bind validates and records an explicit DSH session", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-mcp-bind-dsh-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const memory = createMemory(home, "DSH 记忆体");
+  const sessions = path.join(home, ".dsh", "sessions");
+  const sessionId = "session-dsh-current";
+  const sessionDir = path.join(sessions, "--workspace--", sessionId);
+  fs.mkdirSync(sessionDir, { recursive: true });
+  fs.writeFileSync(path.join(sessionDir, "session.v4.jsonl.zstd"), "logical-format-is-host-owned");
+
+  const responses = callMcp(home, [{
+    jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "stmem_memory_bind", arguments: { memory: memory.memoryId, thread: sessionId, provider: "dsh" } },
+  }], { CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "", STMEM_CURRENT_THREAD_ID: "", DSH_HOME: path.join(home, ".dsh") });
+
+  assert.equal(responses[0].result.isError, false);
+  const bindings = JSON.parse(run(home, ["binding", "list", "--memory", memory.memoryId]).stdout);
+  assert.equal(bindings.bindings[0].provider, "dsh");
+  assert.equal(bindings.bindings[0].externalThreadId, sessionId);
+  assert.equal(bindings.bindings[0].sessionRoot, sessions);
+});
+
 test("MCP bind reports the host-specific setup when the current window id is unavailable", t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-mcp-bind-env-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

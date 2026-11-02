@@ -41,6 +41,27 @@ test("DSH rejects arguments and cancellation before dispatch", async () => {
   assert.equal(calls, 0);
 });
 
+test("DSH publishes the exact current session identity for Stone MCP calls", async () => {
+  const { dshMcpIdentityText, installDshMcpIdentity } = await import("../integrations/dsh/command-rebuild/index.js");
+  let definition;
+  installDshMcpIdentity({
+    inject(services, callback) {
+      assert.deepEqual(services, ["systemPrompt"]);
+      callback({ systemPrompt: {
+        getContextOrder(name) { assert.equal(name, "TEAM_IDENTITY"); return 42; },
+        context(value) { definition = value; },
+      } });
+    },
+  });
+  assert.equal(definition.name, "stone-memory:dsh-session");
+  assert.equal(definition.text({}), "");
+  const text = definition.text({ agent: { session: { id: "session-current-dsh" } } });
+  assert.equal(text, dshMcpIdentityText({ agent: { session: { id: "session-current-dsh" } } }));
+  assert.match(text, /provider is dsh/);
+  assert.match(text, /session-current-dsh/);
+  assert.match(text, /Use \/rebuild, not the MCP rebuild tools/);
+});
+
 test("DSH backend resolves the invoking session and archives through the formal CLI without claiming rebuild", async () => {
   const { createStoneRebuildBackend } = await import("../integrations/dsh/command-rebuild/stone-backend.js");
   const calls = [];

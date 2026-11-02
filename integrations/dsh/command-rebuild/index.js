@@ -5,8 +5,27 @@ import { installDshArchiveCapture } from "./archive-capture.js";
 export const name = "stone-memory-command-rebuild";
 export const inject = ["commands"];
 
+export function dshMcpIdentityText(context) {
+  const sessionId = context?.agent?.session?.id;
+  if (!sessionId) return "";
+  return `Stone Memory MCP caller identity: provider is dsh and the current DSH session ID is ${JSON.stringify(sessionId)}. Pass this exact ID as thread to every Stone MCP tool that accepts thread, and as thread with provider \"dsh\" when binding. Do not reuse an ID from another conversation. Use /rebuild, not the MCP rebuild tools, for DSH context rebuilding.`;
+}
+
+export function installDshMcpIdentity(ctx) {
+  if (typeof ctx.inject !== "function") return;
+  ctx.inject(["systemPrompt"], scoped => {
+    scoped.systemPrompt.context({
+      name: "stone-memory:dsh-session",
+      order: scoped.systemPrompt.getContextOrder("TEAM_IDENTITY"),
+      interpolate: false,
+      text: dshMcpIdentityText,
+    });
+  });
+}
+
 export function apply(ctx, config = {}) {
   installDshArchiveCapture(ctx, config);
+  installDshMcpIdentity(ctx);
   const active = new Set();
   if (!ctx.get("stoneRebuild") && ctx.reflect?.provide) {
     ctx.reflect.provide("stoneRebuild", createStoneRebuildBackend(ctx, config));

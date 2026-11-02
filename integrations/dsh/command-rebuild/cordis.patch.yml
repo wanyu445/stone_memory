@@ -1,7 +1,16 @@
 # Stone Memory DSH host integration bundle.
 # Runtime policy remains in Stone's Binding/watcher configuration; this patch
-# only mounts the host bridge that observes official session events.
+# mounts the host bridge and the official DSH MCP client pointed at stmem.
 
 - insert:
     - id: stone-memory
       name: 'stone-memory-dsh-command-rebuild'
+    - id: stone-memory-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: stmem
+        transport: stdio
+        command: stmem
+        args: ['mcp', 'serve']
+        env:
+          STMEM_SKIP_PENDING_REBUILDS: '1'

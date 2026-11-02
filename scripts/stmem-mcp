@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+const path = require("node:path");
+
+function runMcpCommand(args = process.argv.slice(2)) {
+  const action = String(args[0] || "").trim();
+  if (action !== "serve" || args.length !== 1) {
+    throw new Error("用法：stmem mcp serve");
+  }
+  require(path.resolve(__dirname, "..", "mcp-server.js"));
+}
+
+if (require.main === module) {
+  try { runMcpCommand(); }
+  catch (error) {
+    console.error(`[mcp] ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { runMcpCommand };

@@ -30,13 +30,15 @@
 
 ## 安装到 DSH profile
 
-包内的 `cordis.patch.yml` 会挂载宿主插件；Stone 的 Binding、watcher 和重建策略仍由 Stone 配置管理。
+包内的 `cordis.patch.yml` 会同时挂载宿主插件和 DSH 官方 `@deepseek-ai/dsh-mcp-client`，后者通过 `stmem mcp serve` 启动 Stone MCP。Stone 的 Binding、watcher 和重建策略仍由 Stone 配置管理。
 
 DSH Desktop 需要先启动一次以初始化 `desktop` profile，然后完全退出桌面应用，再使用桌面安装包自带的 `dsh` 安装本地插件：
 
 ```bash
 dsh plugin --profile desktop add /home/eurus/stone_memory/integrations/dsh/command-rebuild
 ```
+
+若 Desktop 启动时找不到 `stmem`，在 profile 的 `stone-memory-mcp` 条目中把 `command` 覆盖成 `stmem` 的绝对路径。MCP 工具会显示为 `mcp__stmem__stmem_memory_*`。宿主插件会把当前 DSH session ID 写入每个 Agent 的动态 system context；调用带 `thread` 的 Stone 工具时必须原样传入该 ID，首次绑定还要传 `provider: "dsh"`。DSH 上下文重建仍走 `/rebuild`，不走 MCP rebuild 工具。
 
 重新打开 Desktop 后插件才会进入 Loader composition。也可以直接在桌面侧边栏的 **Plugins** 页面管理已安装 bundle。`desktop` 是 Electron 所有的受管 profile：普通 `dsh --profile desktop` 启动和 `--dump-config` 会被拒绝，但桌面包自带的 CLI 专门开放了上述 `dsh plugin --profile desktop add/list/remove` 操作。
 

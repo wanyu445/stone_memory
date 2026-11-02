@@ -30,13 +30,17 @@
 
 ## 安装到 DSH profile
 
-包内的 `cordis.patch.yml` 会挂载宿主插件；Stone 的 Binding、watcher 和重建策略仍由 Stone 配置管理。普通自建 profile 可通过官方 profile 包管理命令安装，例如：
+包内的 `cordis.patch.yml` 会挂载宿主插件；Stone 的 Binding、watcher 和重建策略仍由 Stone 配置管理。
+
+DSH Desktop 需要先启动一次以初始化 `desktop` profile，然后完全退出桌面应用，再使用桌面安装包自带的 `dsh` 安装本地插件：
 
 ```bash
-dsh plugin --profile <自建-profile> add /home/eurus/stone_memory/integrations/dsh/command-rebuild
+dsh plugin --profile desktop add /home/eurus/stone_memory/integrations/dsh/command-rebuild
 ```
 
-当前 DSH 明确拒绝用 CLI 修改 Electron 管理的 `desktop` profile；桌面版必须走它自己的插件安装入口，不能把上述命令里的 profile 名强行换成 `desktop`。如果桌面进程的 `PATH` 找不到 `stmem`，在 `stone-memory` 条目中配置绝对 `stmemBin`。本机通常是 `/home/eurus/.local/bin/stmem`。
+重新打开 Desktop 后插件才会进入 Loader composition。也可以直接在桌面侧边栏的 **Plugins** 页面管理已安装 bundle。`desktop` 是 Electron 所有的受管 profile：普通 `dsh --profile desktop` 启动和 `--dump-config` 会被拒绝，但桌面包自带的 CLI 专门开放了上述 `dsh plugin --profile desktop add/list/remove` 操作。
+
+如果桌面进程的 `PATH` 找不到 `stmem`，在 `stone-memory` 条目中配置绝对 `stmemBin`。本机通常是 `/home/eurus/.local/bin/stmem`。
 
 ## `/rebuild` 当前状态
 

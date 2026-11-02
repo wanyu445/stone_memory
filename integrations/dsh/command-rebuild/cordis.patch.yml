@@ -1,0 +1,7 @@
+# Stone Memory DSH host integration bundle.
+# Runtime policy remains in Stone's Binding/watcher configuration; this patch
+# only mounts the host bridge that observes official session events.
+
+- insert:
+    - id: stone-memory
+      name: 'stone-memory-dsh-command-rebuild'

@@ -11,6 +11,7 @@ const { writeJson } = require("./memory-setup");
 const { saveConfig } = require("./thread-setup");
 const { rebalanceWatcherBindings } = require("./watcher-bindings");
 const { associateRebuildStateWithBinding, unscopedRebuildState } = require("./rebuild-log");
+const { resolveAutomaticActions } = require("./automatic-mining-policy");
 
 const PROVIDERS = new Set(["claude", "codex", "dsh"]);
 const MODES = new Set(["primary", "parallel", "child", "import_only"]);
@@ -104,7 +105,10 @@ function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
   const originalWatcher = fs.readFileSync(watcherFile, "utf8");
   const originalRegistry = loadConfig();
   const firstBinding = config.bindings.length === 0;
-  const autoEnableWatcher = firstBinding && binding.provider !== "dsh";
+  // DSH capture is host-managed by the plugin instead of fs.watch, but it is
+  // still the same Stone archive automation switch. A first DSH Binding must
+  // therefore enable archive/miner just like Claude and Codex.
+  const autoEnableWatcher = firstBinding;
   const memoryDir = path.join(context.root, "memory");
   const probe = openDatabase(memoryDir);
   const threadExisted = !!probe.prepare("SELECT 1 FROM threads WHERE id=?").get(memoryId);
@@ -320,8 +324,13 @@ function resolveBindingByExternalSession(provider, externalThreadId) {
   if (matches.length > 1) throw new Error(`当前 ${normalizedProvider} session 匹配多个 Binding，拒绝猜测目标记忆体`);
   const match = matches[0];
   const runtime = getMemoryRuntimeConfig(match.memoryId);
+  const automatic = resolveAutomaticActions(runtime);
+  const watcherOn = typeof runtime.watcherEnabled === "boolean"
+    ? runtime.watcherEnabled
+    : Object.values(automatic).some(Boolean);
   return {
     ...match,
+    archiveSyncEnabled: watcherOn && automatic.sync,
     rebuild: {
       windowDays: runtime.windowDays || 1,
       keepToolPairs: runtime.keepToolPairs ?? 15,

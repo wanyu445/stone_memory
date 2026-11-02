@@ -44,17 +44,14 @@ test("DSH rejects arguments and cancellation before dispatch", async () => {
 test("DSH backend resolves the invoking session and archives through the formal CLI without claiming rebuild", async () => {
   const { createStoneRebuildBackend } = await import("../integrations/dsh/command-rebuild/stone-backend.js");
   const calls = [];
-  let flushed = 0, closed = 0;
   const ctx = {
     get(key) {
-      if (key === "sessions") return { async flush(session) { assert.equal(session.id, "dsh-session-1"); flushed++; } };
-      if (key === "sessionPersistence") return {
-        async open(id, access) {
-          assert.equal(id, "dsh-session-1"); assert.equal(access, "read");
+      if (key === "sessionQuery") return {
+        async readSession(id) {
+          assert.equal(id, "dsh-session-1");
           return {
-            header: { version: 4, id, createdAt: 1, isSeeded: false },
-            async read() { return { events: [{ type: "user/message", seq: 0, time: 2, data: { role: "user", content: [{ type: "text", text: "hello" }], source: { kind: "user" } } }] }; },
-            async close() { closed++; },
+            session: { version: 4, id, createdAt: 1, isSeeded: false },
+            events: [{ type: "user/message", seq: 0, time: 2, data: { role: "user", content: [{ type: "text", text: "hello" }], source: { kind: "user" } } }],
           };
         },
       };
@@ -68,11 +65,10 @@ test("DSH backend resolves the invoking session and archives through the formal 
     async runCli(args) {
       calls.push(args);
       if (args[1] === "resolve") return JSON.stringify({ memoryId: "memory-1", bindingId: "binding-1", binding: { enabled: true }, rebuild: { windowDays: 1, keepToolPairs: 0, contextWindowTokens: 1000 } });
-      if (args[0] === "binding") {
-        assert.equal(args[1], "import");
+      if (args[0] === "sync") {
         const source = args[args.indexOf("--source") + 1];
         assert.match(require("node:fs").readFileSync(source, "utf8"), /dsh-session-1/);
-        return JSON.stringify({ inserted: 1, duplicates: 0 });
+        return "同步完成: incremental 读取 1 个 DSH 逻辑事件，archive +1 条，full +1 条（1 天）";
       }
       assert.deepEqual(args.slice(0, 2), ["rebuild", "--memory"]);
       return JSON.stringify({ injectedFeelings: 2, rules: ["rule.md"], contentBytes: 128, blockers: [], content: "memory" });
@@ -92,13 +88,13 @@ test("DSH backend resolves the invoking session and archives through the formal 
     runtime: "dsh", agent: { session }, signal: new AbortController().signal,
   });
   assert.equal(result.kind, "error");
-  assert.match(result.text, /归档 1 条新消息/);
+  assert.match(result.text, /统一 stmem sync/);
+  assert.match(result.text, /archive \+1 条，full \+1 条/);
   assert.match(result.text, /本次没有重建模型上下文/);
   assert.match(result.text, /替换 surface seq 0-0/);
   assert.match(result.text, /注入 2 条记忆、1 条规则/);
   assert.match(result.text, /预算估算 72 tokens；配置上限 1000/);
-  assert.equal(flushed, 1); assert.equal(closed, 1);
   assert.deepEqual(calls[0], ["binding", "resolve", "--provider", "dsh", "--external-thread", "dsh-session-1"]);
-  assert.deepEqual(calls[1].slice(0, 6), ["binding", "import", "--memory", "memory-1", "--binding", "binding-1"]);
+  assert.deepEqual(calls[1].slice(0, 5), ["sync", "--memory", "memory-1", "--binding", "binding-1"]);
   assert.deepEqual(calls[2].slice(0, 5), ["rebuild", "--memory", "memory-1", "--binding", "binding-1"]);
 });

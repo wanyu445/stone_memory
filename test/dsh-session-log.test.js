@@ -16,13 +16,14 @@ test("canonical DSH import retains original conversations hidden by compaction a
     event(1, "assistant/message", { message: { content: [{ type: "text", text: "真实回答" }] } }, { surfaceOp: "append" }),
     event(2, "compaction/start", { compactionId: "compact-1" }),
     event(3, "user/message", { source: { kind: "compact-checkpoint" }, content: [{ type: "text", text: "压缩摘要" }] }, { surfaceOp: { op: "replace", startSeq: 0, endSeq: 1 } }),
+    event(4, "user/message", { source: { kind: "plugin", plugin: "memory" }, content: [{ type: "text", text: "插件注入" }] }, { surfaceOp: "append" }),
   ];
   const filePath = path.join(dir, "session.jsonl");
   fs.writeFileSync(filePath, rows.map(JSON.stringify).join("\n") + "\n");
   const result = readImportSource({ filePath });
   assert.equal(result.preview.format, "dsh");
   assert.equal(result.preview.valid, 2);
-  assert.equal(result.preview.filtered, 2);
+  assert.equal(result.preview.filtered, 3);
   assert.equal(result.preview.invalid, 0);
   assert.deepEqual(result.records.filter(row => !row.excludedReason).map(row => row.message.text), ["真实输入", "真实回答"]);
   assert.deepEqual(result.records[0].raw, rows[1]);

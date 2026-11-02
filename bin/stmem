@@ -33,6 +33,7 @@ if (!cmd || cmd === "--help" || cmd === "-h") {
   stmem import --revert <批次ID> --memory <id>    预览撤回（加 --apply 执行）
   stmem tool-policy status|detect|filtered|preview|apply|unfilter-preview|unfilter|reset-cleaning|rollback-formatting --memory <id>  检测并配置全量对话清洗
   stmem binding list|add|discover-successors|import|batches|revert    多端绑定、fork 后继发现与可逆对话导入
+  stmem sync --memory <id> [--binding <id>]     统一增量同步；DSH 宿主另传 --source 逻辑快照
   stmem module <模块ID> <action> [--batch-file <json>] 运行 manifest 登记的开发者模块命令
   stmem mine [--memory <id>] --all                  挖掘全部未处理日期，生成feelings + features
   stmem mine [--memory <id>] [--date <YYYY-MM-DD>]  挖掘单日 feelings + features

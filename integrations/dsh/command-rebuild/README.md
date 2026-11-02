@@ -1,32 +1,64 @@
-# DSH /rebuild 命令插件
+# Stone Memory DSH 接入插件
 
-当前仅完成注册层，基于已安装 DSH `0.2.1-rc.4` 的 commands API。
-尚未安装到真实桌面 profile，尚未实现重建后端，不代表可实际重建。
+这个插件同时提供两件事：
 
-插件在 DSH commands 服务中注册无参数 `/rebuild`。它将当前 agent、取消信号、命令身份以及明确的 runtime=dsh 传给 Stone 自有的 `stoneRebuild.rebuildDefault` 服务。该服务不是 DSH 原生 API。
+- 注册无参数 `/rebuild`，把当前 DSH session 和取消信号交给 Stone 的 DSH 重建后端。
+- 订阅 DSH `session/event`，在每轮结束等边界通过官方 `sessionQuery.readSession()` 重读可信逻辑快照，并调用统一的 `stmem sync` 增量归档。
 
-当前服务已经能按当前 session ID 解析 DSH Binding，通过 DSH SessionPersistence API 导出逻辑事件，并调用正式 `stmem binding import --apply` 完成幂等归档。Surface Replace/CompactionEngine 写回仍未实现，因此命令会明确返回错误并说明本次没有重建模型上下文。
+## 实时归档边界
 
-真实包烟测（只使用临时 Context/临时持久化根，不读取用户 profile）：
+实现采用 `dsh-honcho` 的可靠性模型：事件只负责叫醒同步，实际写入前始终重读官方完整快照；Stone 自己保存已提交的 `seq` 游标。若已提交前缀发生变化，则执行一次全量幂等对账，不会静默跳过内容。
+
+`dsh-whale-report` 的 baseline、事件缓冲和 seq 去重方案用于确认 DSH 实时事件的语义；当前 Stone 首版没有照搬它的常驻内存索引，先选择更简单、可恢复的完整快照方案。
+
+数据分层是明确的：
+
+- `memory/archive/full`：保存每个原始 DSH 逻辑事件，包括工具、turn、compaction 等事件。
+- 规范化 `archive`/SQLite `messages`：只保存真实用户和助手的文本对话。
+- 插件注入的 `user/message`、compact checkpoint、Stone 注入块、surface replacement 以及纯工具事件不会进入规范化 archive。
+
+游标只会在 SQLite archive 和 `full` 都成功写完之后推进。同步失败时 session 保持 dirty，在下一事件、轮次结束、显式 flush 或插件卸载时重试。
+
+首个 DSH Binding 和 Claude/Codex 一样会启用 Stone archive/miner 自动化。DSH 不由文件 watcher 解压或扫描；通用 watcher 只保留自动挖掘等记忆体级工作，实时来源由宿主插件负责。
+
+参考项目：
+
+- `https://github.com/plastic-labs/dsh-honcho`，调研版本 `22c6df79c2d95ced6a92f4a4b5c4ed6d2052eca5`
+- `https://github.com/SenmuuuuW/dsh-whale-report`，调研版本 `a20003e6ddbd4352846bfbf6ad105127bfcc2ec4`
+
+两者均为 MIT License。本实现复用的是架构思路，没有把对方的上传或统计业务带进 Stone。
+
+## 安装到 DSH profile
+
+包内的 `cordis.patch.yml` 会挂载宿主插件；Stone 的 Binding、watcher 和重建策略仍由 Stone 配置管理。普通自建 profile 可通过官方 profile 包管理命令安装，例如：
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 '/opt/DeepSeek Harness/deepseek-harness' smoke.cjs '/opt/DeepSeek Harness/resources/app.asar/dsh/node_modules'
-ELECTRON_RUN_AS_NODE=1 '/opt/DeepSeek Harness/deepseek-harness' persistence-smoke.cjs '/opt/DeepSeek Harness/resources/app.asar/dsh/node_modules'
+dsh plugin --profile <自建-profile> add /home/eurus/stone_memory/integrations/dsh/command-rebuild
 ```
 
-后续后端需从当前 agent.session 解析真实 session 身份，查找对应 Binding，通过正式 stmem 路径读取默认配置、生成计划、校验并提交。禁止退回 ctx.compaction.compactNow，因为那可能调用 basic 默认策略。
+当前 DSH 明确拒绝用 CLI 修改 Electron 管理的 `desktop` profile；桌面版必须走它自己的插件安装入口，不能把上述命令里的 profile 名强行换成 `desktop`。如果桌面进程的 `PATH` 找不到 `stmem`，在 `stone-memory` 条目中配置绝对 `stmemBin`。本机通常是 `/home/eurus/.local/bin/stmem`。
 
-缺少后端返回明确错误。卸载时先撤销命令，再等待已开始调用结束，沿用 DSH command-compact 的生命周期形式。
+## `/rebuild` 当前状态
 
-开发验证：仓库根目录运行 `node --test test/dsh-command-rebuild.test.js`。测试验证注册及转交协议；真实桌面加载、命令列表可见和关闭重开属于待完成验收。
+`/rebuild` 会先用同一条 `stmem sync` 通路把当前 session 补齐到 archive/full，再读取 Stone 默认窗口和工具配对配置并生成只读计划。
 
-## 已完成的接入基础
+DSH Surface Replace 写回仍未实现，所以命令会明确返回错误并说明“本次没有重建模型上下文”；它不会把只读计划伪装成已经重建成功，也不会再创建一次性 `binding import` 批次。
 
-`export-session.js` 经 `sessions.flush` 后调用 `sessionPersistence.open(id, 'read')`、`handle.read()`，最后关闭 handle，获取当前逻辑日志；压缩与格式升级继续由宿主负责。Stone 的正式 import reader 现可识别 v4 逻辑导出，过滤内部事件与 checkpoint，并保留压缩前真实对话。严格检查连续 seq，损坏行拒绝整个导入。
+## 验证
 
-隔离数据下，正式 CLI 的 preview、apply、重复 apply 已通过，SQLite 不重复入库，full 保存原始事件。此阶段尚无 Binding 自动同步、稳定事件 ID 冲突检测或会话重建写回。
+仓库内回归：
 
-本机实际命令注册验证（使用桌面包的真实服务，独立 Context，无用户 profile）：
+```bash
+node --test --test-concurrency=1 \
+  test/dsh-session-log.test.js \
+  test/dsh-realtime-sync.test.js \
+  test/dsh-archive-capture.test.js \
+  test/dsh-command-rebuild.test.js \
+  test/dsh-binding.test.js \
+  test/watcher-bindings.test.js
+```
+
+已安装桌面包 API 烟测（使用临时 Context，不读取用户 profile）：
 
 ```bash
 ELECTRON_RUN_AS_NODE=1 '/opt/DeepSeek Harness/deepseek-harness' \
@@ -34,4 +66,4 @@ ELECTRON_RUN_AS_NODE=1 '/opt/DeepSeek Harness/deepseek-harness' \
   '/opt/DeepSeek Harness/resources/app.asar/dsh/node_modules'
 ```
 
-输出 `DSH_REAL_COMMAND_REGISTRY_OK`：注册、发现、处理和卸载成功。此检查不代表桌面聊天框或持久化重建已经验收。
+`persistence-smoke.cjs` 和 `export-session.js` 仅保留为底层 SessionPersistence 兼容性诊断，不是实时归档入口。真实桌面 profile 的插件安装、重启后自动加载，以及聊天产生新事件后的 archive/full 落盘仍需单独做运行验收。

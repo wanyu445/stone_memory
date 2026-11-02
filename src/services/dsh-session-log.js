@@ -17,7 +17,8 @@ function readDshExport(rows) {
     const role = event.type === "user/message" ? "user" : event.type === "assistant/message" ? "assistant" : null;
     const source = data?.source;
     const replacement = event.surfaceOp && event.surfaceOp !== "append";
-    const excludedReason = source?.kind === "compact-checkpoint" ? "dsh_compaction_checkpoint"
+    const excludedReason = role === "user" && source?.kind !== "user" ? "dsh_injected_user_message"
+      : source?.kind === "compact-checkpoint" ? "dsh_compaction_checkpoint"
       : source?.kind === "stone-memory" ? "dsh_stone_memory"
       : replacement ? "dsh_derived_replacement"
       : !role ? "dsh_internal_event" : null;

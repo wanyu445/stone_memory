@@ -49,8 +49,10 @@ test("DSH Binding validates the encoded persistence directory without parsing it
   assert.equal(applied.binding.provider, "dsh");
   assert.equal(applied.binding.resolvedSessionArtifact, artifact);
   assert.equal(applied.binding.resolvedThreadFile, null);
-  assert.equal(applied.automationEnabled, false);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(memory.directory, "watcher.json"), "utf8")).enabled, false);
+  assert.equal(applied.automationEnabled, true);
+  const watcher = JSON.parse(fs.readFileSync(path.join(memory.directory, "watcher.json"), "utf8"));
+  assert.equal(watcher.enabled, true);
+  assert.equal(watcher.modules.archive, true);
   assert.equal(readBindingConfig(memory.memoryId).primaryBindingId, applied.binding.id);
   assert.equal(resolveBindingByExternalSession("dsh", sessionId).memoryId, memory.memoryId);
   assert.equal(run(["binding", "resolve", "--provider", "dsh", "--external-thread", sessionId]).bindingId, applied.binding.id);

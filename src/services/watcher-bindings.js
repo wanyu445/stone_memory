@@ -17,9 +17,12 @@ function enabledWatcherBindings(memoryId) {
       .map(binding => ({
         ...binding,
         primary: binding.id === config.primaryBindingId,
-        threadFile: binding.provider === "codex"
-          ? findExactThreadSessionFile(binding.sessionRoot, binding.externalThreadId)
-          : findThreadSessionFile(binding.sessionRoot, binding.externalThreadId),
+        threadFile: binding.provider === "dsh"
+          ? null
+          : binding.provider === "codex"
+            ? findExactThreadSessionFile(binding.sessionRoot, binding.externalThreadId)
+            : findThreadSessionFile(binding.sessionRoot, binding.externalThreadId),
+        hostManaged: binding.provider === "dsh",
       }));
   }
   const config = getMemoryRuntimeConfig(memoryId);

@@ -1,10 +1,12 @@
 // DSH host plugin. Registration follows dsh-command-compact 0.2.1-rc.4.
 import { createStoneRebuildBackend } from "./stone-backend.js";
+import { installDshArchiveCapture } from "./archive-capture.js";
 
 export const name = "stone-memory-command-rebuild";
 export const inject = ["commands"];
 
 export function apply(ctx, config = {}) {
+  installDshArchiveCapture(ctx, config);
   const active = new Set();
   if (!ctx.get("stoneRebuild") && ctx.reflect?.provide) {
     ctx.reflect.provide("stoneRebuild", createStoneRebuildBackend(ctx, config));

@@ -11,7 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { readFeelings } = require("../storage/memory-reader");
+const { readFeelings, readMessages } = require("../storage/memory-reader");
 
 // 文件路径由调用方传入，不再硬编码
 
@@ -78,22 +78,53 @@ function feelingToUtc(f) {
 // ---- 分层加载 ----
 
 function loadRetainConfig(retainConfigPath) {
-  try { return JSON.parse(fs.readFileSync(retainConfigPath, "utf8")); }
+  try {
+    const config = JSON.parse(fs.readFileSync(retainConfigPath, "utf8"));
+    config.retain = Object.fromEntries(Object.entries(config.retain || {})
+      .filter(([, value]) => value?.anchor !== false));
+    return config;
+  }
   catch { return { retain: {} }; }
 }
 
-function loadInjectableFeelings(memoryDir, threadId, { quiet = false } = {}) {
-  const feelings = readFeelings(memoryDir, { threadId, forInjection: true }).map(r => {
+function normalizeFeeling(r) {
     const parsed = parseFeelingTime(r.content) || {};
     const event = r.eventTime ? new Date(r.eventTime) : null;
     const localEvent = event && !isNaN(event.getTime()) ? new Date(event.getTime() + 8 * 3600 * 1000) : null;
     const hour = localEvent ? localEvent.getUTCHours() : parsed.hour;
     const minute = localEvent ? localEvent.getUTCMinutes() : parsed.minute;
     const time = { date: r.sourceDate || parsed.date, hour, minute };
-    return { id: r.id, content: r.content, importance: Number(r.importance) || 0, date: time.date, hour, minute, utcTime: feelingToUtc(time), retainOriginal: false };
-  });
+    return {
+      id: r.id,
+      content: r.content,
+      importance: Number(r.importance) || 0,
+      summaryMode: r.summaryMode,
+      date: time.date,
+      hour,
+      minute,
+      utcTime: feelingToUtc(time),
+      retainOriginal: false,
+    };
+}
+
+function loadInjectableFeelings(memoryDir, threadId, { quiet = false } = {}) {
+  const feelings = readFeelings(memoryDir, { threadId, forInjection: true }).map(normalizeFeeling);
   if (!quiet) console.log(`[rebuilder] sqlite: ${feelings.length} memories (daily/coarse; hidden excluded)`);
   return feelings;
+}
+
+/**
+ * 原文锚点的唯一只读解析上下文。
+ *
+ * 摘要时间轴必须包含 hidden 摘要，否则 Web 与不同 runtime 可能为同一
+ * 锚点找到不同的“下一条摘要”；消息则统一来自 SQLite archive 的纯角色
+ * 对话，不能混入 Claude/Codex 线程里的工具或系统事件。
+ */
+function loadRetainResolutionContext(memoryDir, threadId) {
+  return {
+    feelings: readFeelings(memoryDir, { threadId, forInjection: false }).map(normalizeFeeling),
+    messages: readMessages(memoryDir, { threadId }),
+  };
 }
 
 function selectRebuildFeelings(feelings, {
@@ -166,6 +197,26 @@ function automaticRetainWindow(eventUtc, nextEventUtc, messages, gapMinutes = 5)
   return { startUtc, endUtc:new Date(Math.max(endMs,eventMs+1)).toISOString() };
 }
 
+function resolveRetainWindow(feeling, allFeelings, messages, retainMap = {}) {
+  if (!feeling?.id) return null;
+  const cfg = retainMap[feeling.id] || {};
+  if (cfg.startUtc && cfg.endUtc) {
+    return { feeling, startUtc: cfg.startUtc, endUtc: cfg.endUtc, configured: true };
+  }
+
+  // Callers may select injectable feelings from a different array. Resolve by
+  // stable feeling ID rather than object identity so every runtime shares the
+  // exact same chronological summary sequence.
+  const index = (allFeelings || []).findIndex(candidate => candidate.id === feeling.id);
+  const canonical = index >= 0 ? allFeelings[index] : feeling;
+  if (!canonical.utcTime) return null;
+  const next = index >= 0
+    ? allFeelings.slice(index + 1).find(candidate => candidate.utcTime)
+    : null;
+  const automatic = automaticRetainWindow(canonical.utcTime, next?.utcTime || null, messages);
+  return automatic ? { feeling, ...automatic, configured: false } : null;
+}
+
 function buildFragmentWindows(preWindowFeelings, allFeelings, messages, retainMap) {
   // 标记 retainOriginal
   for (const f of preWindowFeelings) {
@@ -175,19 +226,8 @@ function buildFragmentWindows(preWindowFeelings, allFeelings, messages, retainMa
   const retainIds = new Set(retainFeelings.map(f => f.id));
   const fragmentWindows = [];
   for (const f of retainFeelings) {
-    const cfg = retainMap[f.id] || {};
-    let startUtc, endUtc;
-    if (cfg.startUtc && cfg.endUtc) {
-      startUtc = cfg.startUtc;
-      endUtc = cfg.endUtc;
-    } else if (f.utcTime) {
-      const idx = allFeelings.indexOf(f);
-      const nextUtc=idx >= 0 && idx < allFeelings.length - 1 ? allFeelings[idx + 1].utcTime : null;
-      const automatic=automaticRetainWindow(f.utcTime,nextUtc,messages);
-      startUtc=automatic.startUtc;
-      endUtc=automatic.endUtc;
-    } else continue;
-    fragmentWindows.push({ feeling: f, startUtc, endUtc });
+    const window = resolveRetainWindow(f, allFeelings, messages, retainMap);
+    if (window) fragmentWindows.push(window);
   }
 
   // 标记消息 → 片段
@@ -264,8 +304,8 @@ function computeCutoff(windowDays, referenceDate = new Date().toISOString().slic
 
 module.exports = {
   parseFeelingTime, feelingToUtc,
-  loadRetainConfig, loadInjectableFeelings,
+  loadRetainConfig, loadInjectableFeelings, loadRetainResolutionContext,
   selectRebuildFeelings,
-  resolveLatestFeelingWatermark, automaticRetainWindow, buildFragmentWindows, buildMemoryBlocks,
+  resolveLatestFeelingWatermark, automaticRetainWindow, resolveRetainWindow, buildFragmentWindows, buildMemoryBlocks,
   computeCutoff,
 };

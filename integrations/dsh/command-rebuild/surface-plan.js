@@ -5,7 +5,11 @@ function eventMessage(session, event) {
 
 function excludedSource(message) {
   const kind = message?.source?.kind;
-  return kind === "compact-checkpoint" || kind === "stone-memory";
+  return kind === "compact-checkpoint" || kind === "stone-memory" || kind === "runtime-context";
+}
+
+function stoneCheckpoint(message) {
+  return message?.source?.kind === "stone-memory";
 }
 
 function activeDate(time) {
@@ -65,6 +69,10 @@ export function buildDefaultSurfacePlan(session, { windowDays = 1, toolPairs = 1
     return { seq, event, message: eventMessage(session, event) };
   });
   const visibleSet = new Set(nodes);
+  const stoneCheckpointIndexes = visible
+    .map((entry, index) => stoneCheckpoint(entry.message) ? index : -1)
+    .filter(index => index >= 0);
+  const latestStoneCheckpointIndex = stoneCheckpointIndexes.at(-1) ?? -1;
   const original = [];
   for (let seq = 0; seq < session.seq; seq++) {
     const event = session.eventAt(seq);
@@ -91,42 +99,79 @@ export function buildDefaultSurfacePlan(session, { windowDays = 1, toolPairs = 1
     if (entry && selectedDateSet.has(entry.date)) selectedVisibleIndexes.push(index);
   }
   if (!selectedVisibleIndexes.length || firstReplaceableIndex >= visible.length) {
+    const checkpoint = stoneCheckpointIndexes.length === 1 ? visible[stoneCheckpointIndexes[0]] : null;
+    if (stoneCheckpointIndexes.length > 1) blockers.push({
+      code: "stone_checkpoint_range_disjoint",
+      message: "多个 Stone checkpoint 无法用一次连续 Surface Replace 安全合并",
+    });
     return {
       sessionId: session.id, sessionSeq: session.seq,
       surface: { contentGeneration: session.surface.contentGeneration, replaceGeneration: session.surface.replaceGeneration, nodes },
       windowDays: days, toolPairs: requestedToolPairs, activeDates, selectedDates,
-      blockers, noOp: true, reason: "没有可保留的真实对话或没有可替换的旧区间",
-      retainedSeqs: nodes, preservedSeqs: nodes, shadowedSeqs: [],
+      blockers, noOp: !checkpoint, reason: checkpoint ? "替换已有 Stone 注入块" : "首次注入走 DSH 动态上下文",
+      range: checkpoint ? { startSeq: checkpoint.seq, endSeq: checkpoint.seq } : null,
+      retainedSeqs: checkpoint ? nodes.filter(seq => seq !== checkpoint.seq) : nodes,
+      preservedSeqs: checkpoint ? nodes.filter(seq => seq !== checkpoint.seq) : nodes,
+      shadowedSeqs: checkpoint ? [checkpoint.seq] : [],
     };
   }
 
   const pairing = pairingCuts(visible);
   let keepFromIndex = Math.min(...selectedVisibleIndexes);
-  const olderPairs = requestedToolPairs > 0
-    ? pairing.pairs.filter(pair => pair.endIndex < keepFromIndex).slice(-requestedToolPairs)
-    : [];
-  if (olderPairs.length) keepFromIndex = Math.min(keepFromIndex, ...olderPairs.map(pair => pair.startIndex));
   while (keepFromIndex > firstReplaceableIndex && !pairing.before[keepFromIndex]) keepFromIndex--;
   if (!pairing.before[keepFromIndex]) blockers.push({
     code: "tool_pairing_unbalanced",
     message: "找不到不会切断工具调用链的保留边界",
   });
   const endIndex = keepFromIndex - 1;
-  const shadowed = endIndex >= firstReplaceableIndex ? visible.slice(firstReplaceableIndex, endIndex + 1) : [];
+  let shadowed = endIndex >= firstReplaceableIndex ? visible.slice(firstReplaceableIndex, endIndex + 1) : [];
+
+  // Individual tool/result replacements appended by /rebuild are not safe:
+  // SessionLog validates turn structure, and these writes happen after the
+  // command turn has ended. Keep tool results intact until DSH exposes a safe
+  // in-turn surface operation. The configured keepToolPairs value is reported
+  // for compatibility but does not prune tool output.
+  const selectedPairs = pairing.pairs.filter(pair => {
+    const resultEntry = visible[pair.endIndex];
+    return resultEntry && selectedDateSet.has(activeDate(resultEntry.event.time));
+  });
+  const fullPairs = new Set(selectedPairs.map(pair => pair.id));
+  const prunedToolResults = [];
+
+  // Rebuild is replace-only. If the prior checkpoint sits after the calculated
+  // trim boundary, replacing the whole span would delete retained conversation;
+  // update that checkpoint in place instead. With several checkpoints we only
+  // proceed when the normal trim range contains all of them, so a successful
+  // rebuild can never leave duplicate Stone injections visible.
+  const checkpointsOutsideRange = stoneCheckpointIndexes
+    .filter(index => index < firstReplaceableIndex || index > endIndex);
+  if (checkpointsOutsideRange.length) {
+    if (stoneCheckpointIndexes.length === 1) {
+      shadowed = [visible[stoneCheckpointIndexes[0]]];
+    } else blockers.push({
+      code: "stone_checkpoint_range_disjoint",
+      message: "多个 Stone checkpoint 分散在保留区间内，无法用一次连续 Surface Replace 安全合并",
+      seqs: stoneCheckpointIndexes.map(index => visible[index].seq),
+    });
+  }
+  const range = shadowed.length
+    ? { startSeq: shadowed[0].seq, endSeq: shadowed.at(-1).seq }
+    : null;
+  const shadowedSet = new Set(shadowed.map(entry => entry.seq));
+  const retainedSeqs = nodes.filter(seq => !shadowedSet.has(seq));
   return {
     sessionId: session.id, sessionSeq: session.seq,
     surface: { contentGeneration: session.surface.contentGeneration, replaceGeneration: session.surface.replaceGeneration, nodes },
     windowDays: days, toolPairs: requestedToolPairs, activeDates, selectedDates,
     blockers, noOp: shadowed.length === 0,
-    range: shadowed.length ? { startSeq: shadowed[0].seq, endSeq: shadowed.at(-1).seq } : null,
+    range,
     shadowedSeqs: shadowed.map(entry => entry.seq),
-    retainedSeqs: visible.slice(keepFromIndex).map(entry => entry.seq),
-    preservedSeqs: [
-      ...visible.slice(0, firstReplaceableIndex),
-      ...visible.slice(keepFromIndex),
-    ].map(entry => entry.seq),
+    retainedSeqs,
+    preservedSeqs: retainedSeqs,
     selectedConversationCount: selectedOriginal.length,
     hiddenSelectedCount: hiddenSelectedSeqs.length,
-    extraToolPairs: olderPairs.length,
+    retainedToolPairs: fullPairs.size,
+    prunedToolResults,
+    extraToolPairs: 0,
   };
 }

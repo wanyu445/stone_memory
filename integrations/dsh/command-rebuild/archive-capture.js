@@ -2,6 +2,11 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
+
+const requireStone = createRequire(import.meta.url);
+const { latestDshContextUsage } = requireStone("../../../src/lib/dsh-context-usage.js");
+const { updateContextUsage } = requireStone("../../../src/services/rebuild-log.js");
 
 function failureText(error) {
   return String(error?.stderr || error?.stdout || error?.message || error).trim()
@@ -69,6 +74,8 @@ export function createStoneArchiveBackend(config = {}) {
     async syncSnapshot(sessionId, snapshot, signal = new AbortController().signal, options = {}) {
       const target = options.target || await resolveTarget(sessionId, signal);
       if (!target) return { status: "unbound" };
+      const usage = latestDshContextUsage(snapshot);
+      if (usage) updateContextUsage(target.memoryId, { ...usage, bindingId: target.bindingId });
       if (!options.force) {
         if (target.binding?.enabled === false || target.binding?.mode === "import_only") return { status: "disabled" };
         if (target.archiveSyncEnabled === false) return { status: "automation-off" };

@@ -86,8 +86,10 @@ function listLibraries() {
       const latest = store.db.prepare("SELECT MAX(completed_at) completedAt FROM mining_day_state WHERE thread_id=? AND status='completed'").get(threadId);
       return {
         memoryId, configured: true, bound, bindingCount, threadId,
-        externalThreadId: tc.externalThreadId || (context.layout !== "memory-v1" ? threadId : null),
-        scenario: scenarioId(tc), libraryName: tc.label || memoryId, runtime: tc.runtime || null, purpose: tc.purpose || "accompany",
+        primaryBindingId: primary?.id || null,
+        primaryBinding: primary ? { id: primary.id, provider: primary.provider, externalThreadId: primary.externalThreadId } : null,
+        externalThreadId: primary?.externalThreadId || tc.externalThreadId || (context.layout !== "memory-v1" ? threadId : null),
+        scenario: scenarioId(tc), libraryName: tc.label || memoryId, runtime: primary?.provider || tc.runtime || null, purpose: tc.purpose || "accompany",
         ai: tc.ai || "", user: tc.user || "", createdAt, counts, lastMinedAt: latest?.completedAt || null,
         watcherEnabled: watcherEnabled(tc),
         automaticFullMining: actions.sync,
@@ -119,17 +121,22 @@ function overview(threadId) {
       FROM feelings WHERE thread_id=? ORDER BY source_date DESC,COALESCE(event_time,'') DESC,order_key DESC LIMIT 5`).all(threadId);
     const daily = store.db.prepare("SELECT COUNT(*) count FROM feelings WHERE thread_id=? AND summary_mode='daily'").get(threadId).count;
     const failed = store.db.prepare("SELECT COUNT(*) count FROM mining_day_state WHERE thread_id=? AND status='failed'").get(threadId).count;
-    const rebuildState=readRebuildState(threadId), rebuild=latestSuccessfulRebuild(threadId), file=sessionFile(threadId,library.runtime);
+    const rebuildState=readRebuildState(threadId), latestRebuild=latestSuccessfulRebuild(threadId), file=sessionFile(threadId,library.runtime);
     const configuredMax=Number(getMemoryRuntimeConfig(threadId)?.contextWindowTokens);
     const withUsageLimit=rawUsage=>{
       const usage=rawUsage?{...rawUsage,maxTokens:configuredMax>0?configuredMax:rawUsage.detectedMaxTokens||null}:null;
       if(usage?.maxTokens)usage.percent=usage.usedTokens/usage.maxTokens*100;
       return usage;
     };
-    const contextUsage=withUsageLimit(rebuildState.contextUsage||null);
+    const scopedBindingId=library.primaryBindingId;
+    const scopedUsage=scopedBindingId ? (rebuildState.contextUsageByBinding?.[scopedBindingId]
+      || (rebuildState.contextUsage?.bindingId===scopedBindingId ? rebuildState.contextUsage : null)) : rebuildState.contextUsage||null;
+    const scopedRebuild=scopedBindingId ? (rebuildState.lastCompletedByBinding?.[scopedBindingId]
+      || (rebuildState.lastCompleted?.bindingId===scopedBindingId ? rebuildState.lastCompleted : null)) : latestRebuild;
+    const contextUsage=withUsageLimit(scopedUsage);
     const contextUsageByBinding=Object.fromEntries(Object.entries(rebuildState.contextUsageByBinding||{}).map(([id,usage])=>[id,withUsageLimit(usage)]));
     const pendingMiningDays=store.db.prepare(`SELECT COUNT(DISTINCT m.source_date) count FROM messages m LEFT JOIN mining_day_state s ON s.thread_id=m.thread_id AND s.source_date=m.source_date AND s.status IN ('completed','completed_empty') WHERE m.thread_id=? AND s.source_date IS NULL`).get(threadId).count;
-    return { ...library, counts: { ...library.counts, daily }, recent, rebuild, rebuildByBinding:rebuildState.lastCompletedByBinding||{}, contextUsage, contextUsageByBinding, threadFileFound:!!file, pendingMiningDays, attention: failed ? `${failed} 个日期挖掘失败` : null };
+    return { ...library, counts: { ...library.counts, daily }, recent, rebuild:scopedRebuild, rebuildByBinding:rebuildState.lastCompletedByBinding||{}, contextUsage, contextUsageByBinding, threadFileFound:!!file, pendingMiningDays, attention: failed ? `${failed} 个日期挖掘失败` : null };
   } finally { store.close(); }
 }
 

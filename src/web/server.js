@@ -14,7 +14,9 @@ const { findThreadSessionFile } = require("../lib/thread-session-file");
 const { listRules } = require("../services/rule-store");
 const { latestSuccessfulRebuild, readRebuildState } = require("../services/rebuild-log");
 const { sessionFile } = require("../services/rebuild-workbench");
-const { parseFeelingTime, feelingToUtc, automaticRetainWindow, loadInjectableFeelings, loadRetainConfig, selectRebuildFeelings } = require("../services/thread-rebuilder");
+const {
+  loadInjectableFeelings, loadRetainConfig, selectRebuildFeelings,
+} = require("../services/thread-rebuilder");
 const { parseRebuildDryRun } = require("../services/rebuild-dry-run");
 const { getRebuildStrategy } = require("../services/rebuild-strategy");
 const { MiningReviewStore } = require("../services/mining-review");
@@ -34,7 +36,7 @@ const { compactTermTimelineReport } = require("../services/term-timeline-report"
 const { listMemories, getMemory } = require("../services/memory-setup");
 const { readBindingConfig, getConfiguredBinding } = require("../services/memory-binding-config");
 const { bindingCursorFile } = require("../services/watcher-bindings");
-const { memoryExportPayload, sendMemoryExport } = require("./routes/memory");
+const { memoryExportPayload, sendMemoryExport, retainPreviewPayload } = require("./routes/memory");
 
 const { scenarioId, normalizeScenarioConfig } = require("../services/scenario-registry");
 const { resolveMiningPrompts } = require("../services/prompt-resolver");
@@ -692,7 +694,7 @@ function listLibraries() {
       const latestArchived = store.db.prepare("SELECT MAX(timestamp) timestamp FROM messages WHERE thread_id=?").get(threadId);
       const latest = store.db.prepare("SELECT MAX(completed_at) completedAt FROM mining_day_state WHERE thread_id=? AND status='completed'").get(threadId);
       return {
-        memoryId, layout: context.layout, upgradeRequired: context.layout === "legacy-runtime-v0", scenario: scenarioId(tc), configured: true, bound, bindingCount, threadId, externalThreadId: primaryBinding?.externalThreadId || tc.externalThreadId || (context.layout !== "memory-v1" ? threadId : null), libraryName: tc.label || memoryId, runtime: primaryBinding?.provider || tc.runtime || null, purpose: tc.purpose || "accompany", createdAt,
+        memoryId, layout: context.layout, upgradeRequired: context.layout === "legacy-runtime-v0", scenario: scenarioId(tc), configured: true, bound, bindingCount, threadId, primaryBindingId: primaryBinding?.id || null, primaryBinding: primaryBinding ? { id: primaryBinding.id, provider: primaryBinding.provider, externalThreadId: primaryBinding.externalThreadId } : null, externalThreadId: primaryBinding?.externalThreadId || tc.externalThreadId || (context.layout !== "memory-v1" ? threadId : null), libraryName: tc.label || memoryId, runtime: primaryBinding?.provider || tc.runtime || null, purpose: tc.purpose || "accompany", createdAt,
         ai: tc.ai || "", user: tc.user || "", userGender: tc.userGender || "unspecified", counts,
         lastArchivedAt: latestArchived?.timestamp || null, lastMinedAt: latest?.completedAt || null,
         watcherEnabled: watcherEnabled(tc),
@@ -927,7 +929,7 @@ function overview(identifier) {
       FROM feelings WHERE thread_id=? ORDER BY source_date DESC,COALESCE(event_time,'') DESC,order_key DESC LIMIT 5`).all(threadId);
     const daily = store.db.prepare("SELECT COUNT(*) count FROM feelings WHERE thread_id=? AND summary_mode='daily'").get(threadId).count;
     const failed = store.db.prepare("SELECT COUNT(*) count FROM mining_day_state WHERE thread_id=? AND status='failed'").get(threadId).count;
-    const rebuildState=readRebuildState(threadId), rebuild=latestSuccessfulRebuild(threadId); let file=null;
+    const rebuildState=readRebuildState(threadId), latestRebuild=latestSuccessfulRebuild(threadId); let file=null;
     try { if (library.runtime) file=sessionFile(threadId,library.runtime); } catch {}
     const configuredMax=Number(getMemoryRuntimeConfig(threadId)?.contextWindowTokens);
     const withUsageLimit=rawUsage=>{
@@ -935,7 +937,12 @@ function overview(identifier) {
       if(usage?.maxTokens)usage.percent=usage.usedTokens/usage.maxTokens*100;
       return usage;
     };
-    const contextUsage=withUsageLimit(rebuildState.contextUsage||null);
+    const scopedBindingId=library.primaryBindingId;
+    const scopedUsage=scopedBindingId ? (rebuildState.contextUsageByBinding?.[scopedBindingId]
+      || (rebuildState.contextUsage?.bindingId===scopedBindingId ? rebuildState.contextUsage : null)) : rebuildState.contextUsage||null;
+    const scopedRebuild=scopedBindingId ? (rebuildState.lastCompletedByBinding?.[scopedBindingId]
+      || (rebuildState.lastCompleted?.bindingId===scopedBindingId ? rebuildState.lastCompleted : null)) : latestRebuild;
+    const contextUsage=withUsageLimit(scopedUsage);
     const contextUsageByBinding=Object.fromEntries(Object.entries(rebuildState.contextUsageByBinding||{}).map(([id,usage])=>[id,withUsageLimit(usage)]));
     const pendingMiningDays=store.db.prepare(`SELECT COUNT(DISTINCT m.source_date) count FROM messages m LEFT JOIN mining_day_state s ON s.thread_id=m.thread_id AND s.source_date=m.source_date AND s.status IN ('completed','completed_empty') WHERE m.thread_id=? AND s.source_date IS NULL`).get(threadId).count;
     const rules=listRules(threadId),enabledRules=rules.filter(rule=>rule.injected).length;
@@ -957,7 +964,7 @@ function overview(identifier) {
         eventAnchors: Object.keys(anchors.eventAnchors||{}).length,
       },
       archiveFullBytes: directoryBytes(path.join(getThreadDir(threadId),"memory","archive","full")),
-      recent, rebuild, rebuildByBinding:rebuildState.lastCompletedByBinding||{}, contextUsage, contextUsageByBinding, threadFileFound:!!file, pendingMiningDays,
+      recent, rebuild:scopedRebuild, rebuildByBinding:rebuildState.lastCompletedByBinding||{}, contextUsage, contextUsageByBinding, threadFileFound:!!file, pendingMiningDays,
       attention: failed ? `${failed} 个日期挖掘失败` : null,
     };
   } finally { store.close(); }
@@ -1950,26 +1957,7 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
   if(req.method==="GET"&&retainPreviewMatch){
     const threadId=decodeURIComponent(retainPreviewMatch[1]),id=String(url.searchParams.get("id")||"");
     publicThreadSettings(threadId);
-    const store=new MemoryStore({memoryDir:path.join(getThreadDir(threadId),"memory"),threadId});
-    try{
-      const feeling=store.db.prepare("SELECT * FROM feelings WHERE thread_id=? AND id=?").get(threadId,id);
-      if(!feeling)throw new Error("摘要不存在");
-      const parsed=parseFeelingTime(feeling.content),eventTime=feeling.event_time||(parsed?feelingToUtc({...parsed,date:feeling.source_date}):null);
-      const all=store.listFeelings(),index=all.findIndex(row=>row.id===id),next=index>=0?all.slice(index+1).find(row=>row.event_time||parseFeelingTime(row.content)?.hour!=null):null;
-      let nextEventUtc=null;
-      if(next){
-        const nextParsed=parseFeelingTime(next.content);
-        nextEventUtc=next.event_time||(nextParsed?feelingToUtc({...nextParsed,date:next.source_date}):null);
-      }
-      const dayMessages=store.listMessages({date:feeling.source_date});
-      const automatic=automaticRetainWindow(eventTime,nextEventUtc,dayMessages);
-      const startUtc=automatic?.startUtc||null,endUtc=automatic?.endUtc||null;
-      let config={retain:{}};try{config={...config,...JSON.parse(fs.readFileSync(path.join(getThreadDir(threadId),"memory","retain-config.json"),"utf8"))};}catch{}
-      const saved=config.retain?.[id]||{},effectiveStart=saved.startUtc||startUtc,effectiveEnd=saved.endUtc||endUtc;
-      const startMs=effectiveStart?new Date(effectiveStart).getTime():NaN,endMs=effectiveEnd?new Date(effectiveEnd).getTime():NaN;
-      const rows=dayMessages.map(row=>{const time=new Date(row.timestamp).getTime();return {...row,selected:Number.isFinite(time)&&Number.isFinite(startMs)&&Number.isFinite(endMs)&&time>=startMs&&time<endMs};});
-      return json(res,200,{feeling:{id:feeling.id,content:feeling.content,sourceDate:feeling.source_date},startUtc:effectiveStart,endUtc:effectiveEnd,rows});
-    }finally{store.close();}
+    return json(res,200,retainPreviewPayload(threadId,id));
   }
 
   const ruleActionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/rules\/([^/]+)\/(enable|disable)$/);

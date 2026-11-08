@@ -22,10 +22,19 @@ function readTailRows(file, maxBytes = TAIL_BYTES) {
   } finally { fs.closeSync(fd); }
 }
 
-function pendingStmemCall(rows, provider, now = Date.now(), maxAgeMs = DEFAULT_MAX_AGE_MS) {
-  const calls = new Map(), results = new Set();
-  for (const row of rows) {
-    if (provider === "codex") {
+const CALL_EVENT_ADAPTERS = Object.freeze({
+  claude: Object.freeze({
+    collect(row, calls, results) {
+      for (const block of Array.isArray(row.message?.content) ? row.message.content : []) {
+        if (block.type === "tool_use" && /(?:^|__)stmem_memory_/u.test(String(block.name || "")) && block.id) {
+          calls.set(block.id, Date.parse(row.timestamp || ""));
+        }
+        if (block.type === "tool_result" && block.tool_use_id) results.add(block.tool_use_id);
+      }
+    },
+  }),
+  codex: Object.freeze({
+    collect(row, calls, results) {
       const payload = row.type === "response_item" ? row.payload : null;
       if (["function_call", "custom_tool_call"].includes(payload?.type) && /(?:^|__)stmem_memory_/u.test(String(payload.name || ""))) {
         const id = payload.call_id || payload.id;
@@ -35,13 +44,27 @@ function pendingStmemCall(rows, provider, now = Date.now(), maxAgeMs = DEFAULT_M
         const id = payload.call_id || payload.id;
         if (id) results.add(id);
       }
-      continue;
-    }
-    for (const block of Array.isArray(row.message?.content) ? row.message.content : []) {
-      if (block.type === "tool_use" && /(?:^|__)stmem_memory_/u.test(String(block.name || "")) && block.id) calls.set(block.id, Date.parse(row.timestamp || ""));
-      if (block.type === "tool_result" && block.tool_use_id) results.add(block.tool_use_id);
-    }
-  }
+    },
+  }),
+  dsh: Object.freeze({
+    collect(row, calls, results) {
+      if (row.type === "tool/call" && /(?:^|__)stmem_memory_/u.test(String(row.data?.name || ""))) {
+        const id = row.data?.callId;
+        if (id) calls.set(id, Number(row.time));
+      }
+      if (row.type === "tool/result") {
+        const id = row.data?.message?.toolCallId || row.data?.message?.source?.callId;
+        if (id) results.add(id);
+      }
+    },
+  }),
+});
+
+function pendingStmemCall(rows, provider, now = Date.now(), maxAgeMs = DEFAULT_MAX_AGE_MS) {
+  const adapter = CALL_EVENT_ADAPTERS[String(provider || "").trim().toLowerCase()];
+  if (!adapter) return null;
+  const calls = new Map(), results = new Set();
+  for (const row of rows) adapter.collect(row, calls, results);
   const pending = [...calls].filter(([id, timestamp]) => !results.has(id) && Number.isFinite(timestamp) && now - timestamp >= -5_000 && now - timestamp <= maxAgeMs);
   if (!pending.length) return null;
   return { callIds: pending.map(([id]) => id), timestamp: Math.max(...pending.map(([, timestamp]) => timestamp)) };
@@ -69,4 +92,4 @@ function resolveCallingBinding(cfg, options = {}) {
   return matches.sort((a, b) => b.timestamp - a.timestamp)[0] || null;
 }
 
-module.exports = { DEFAULT_MAX_AGE_MS, readTailRows, pendingStmemCall, resolveCallingBinding };
+module.exports = { CALL_EVENT_ADAPTERS, DEFAULT_MAX_AGE_MS, readTailRows, pendingStmemCall, resolveCallingBinding };

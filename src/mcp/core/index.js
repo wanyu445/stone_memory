@@ -28,7 +28,9 @@ function call(name, args = {}) {
       } else if (name === "memory_keyword_search") text = toolInternalKeywordSearch(args);
       else if (name === "memory_archive_context") text = toolInternalArchiveContext(args);
       else throw new Error(`搜索模式不提供工具: ${name}`);
-    } else if (name === "stmem_memory_rebuild") text = toolRebuild(args);
+    } else if (name === "memory_keyword_search") text = toolInternalKeywordSearch(args);
+    else if (name === "memory_archive_context") text = toolInternalArchiveContext(args);
+    else if (name === "stmem_memory_rebuild") text = toolRebuild(args);
     else if (name === "stmem_memory_rebuild_preview") text = toolRebuildPreview(args);
     else if (name === "stmem_memory_mine") text = toolMine(args);
     else if (name === "stmem_memory_status") text = toolStatus();

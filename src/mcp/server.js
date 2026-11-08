@@ -4,7 +4,7 @@ function createHandler(registry) {
   return async (message, respond) => {
     const { id, method, params } = message;
     if (method === "initialize") {
-      respond(id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "stmem-mcp", version: "2.0.0" } });
+      respond(id, { protocolVersion: "2024-11-05", capabilities: { tools: { listChanged: process.env.STMEM_DSH_TOOL_POLICY === "1" } }, serverInfo: { name: "stmem-mcp", version: "2.0.0" } });
     } else if (method === "tools/list") {
       respond(id, { tools: registry.list() });
     } else if (method === "tools/call") {

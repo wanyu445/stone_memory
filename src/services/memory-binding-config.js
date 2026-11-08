@@ -335,6 +335,9 @@ function resolveBindingByExternalSession(provider, externalThreadId) {
       windowDays: runtime.windowDays || 1,
       keepToolPairs: runtime.keepToolPairs ?? 15,
       contextWindowTokens: runtime.contextWindowTokens ?? null,
+      mcpRebuildDefaultsEnabled: runtime.mcpRebuildDefaultsEnabled === true,
+      mcpSummaryLimit: runtime.mcpSummaryLimit ?? 0,
+      mcpMinImportance: runtime.mcpMinImportance ?? 0,
     },
   };
 }

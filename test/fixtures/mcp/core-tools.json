@@ -212,6 +212,96 @@
       }
     },
     {
+      "name": "memory_keyword_search",
+      "description": "Deep Search step 1: search feelings by keyword and return the narrative backbone with its event-window conversation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "query",
+          "thread"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Space-separated Chinese keywords."
+          },
+          "maxResults": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "thread": {
+            "type": "string",
+            "description": "Bound parent DSH session ID supplied by the native Deep Search task."
+          },
+          "memoryId": {
+            "type": "string",
+            "description": "Explicit memory ID; normally omit when thread is available."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_archive_context",
+      "description": "Deep Search step 2: search archive context across dates using the date and keywords from a feeling result.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "feelingDate",
+          "keywords",
+          "thread"
+        ],
+        "properties": {
+          "feelingDate": {
+            "type": "string",
+            "description": "Core feeling date in YYYY-MM-DD."
+          },
+          "keywords": {
+            "type": "string",
+            "description": "Space-separated keywords."
+          },
+          "maxDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "skipBefore": {
+            "type": "string",
+            "description": "Only search dates after YYYY-MM-DD."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "event",
+              "pattern"
+            ]
+          },
+          "thread": {
+            "type": "string",
+            "description": "Bound parent DSH session ID supplied by the native Deep Search task."
+          },
+          "memoryId": {
+            "type": "string",
+            "description": "Explicit memory ID; normally omit when thread is available."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "stmem_memory_deep_search",
       "description": "深度记忆检索（子 agent 多级搜索 + 原文回溯）",
       "inputSchema": {

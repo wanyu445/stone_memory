@@ -105,8 +105,9 @@ test("gateway adapter contract is separate from developer modules", () => {
 });
 
 test("extended mining workbench stays detachable and uses the shared module contract", () => {
-  const dir = path.join(publicDir, "developer-modules", "extended-mining-workbench");
-  const required = ["module.json", "index.html", "app.js", "styles.css"];
+  const moduleDir = path.resolve(publicDir, "../../../developer-modules/extended-mining-workbench");
+  const dir = path.join(moduleDir, "frontend");
+  const required = ["index.html", "app.js", "styles.css", "review.js"];
   for (const file of required) assert.equal(fs.existsSync(path.join(dir, file)), true, `${file} is required`);
   const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
   const app = fs.readFileSync(path.join(dir, "app.js"), "utf8");
@@ -118,7 +119,7 @@ test("extended mining workbench stays detachable and uses the shared module cont
   assert.doesNotMatch(html, /PERSONAL REVIEW WORKBENCH|宁的记忆工作台/);
   assert.match(app, /StoneDeveloperModule/);
   assert.match(app, /review-lab\/api\/batches/);
-  const manifest = JSON.parse(fs.readFileSync(path.join(dir, "module.json"), "utf8"));
+  const manifest = JSON.parse(fs.readFileSync(path.join(moduleDir, "module.json"), "utf8"));
   assert.equal(manifest.order, 2);
   assert.doesNotMatch(app, /conversationLevel|miningLevel|renderCalendarLegend/);
   assert.doesNotMatch(html, /calendar-legend/);

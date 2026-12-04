@@ -428,6 +428,12 @@ async function loadCandidates() {
   const selected = new Set(selectedDateArray());
   state.candidates = (result.candidates || []).filter(candidate => !selected.size || selected.has(candidate.date));
   renderCandidates();
+  reviewWorkspace.update(state.candidates, selectedDateArray(), state.dates);
+  if (state.candidates.some(candidate => candidate.id === state.activeCandidateId)) openCandidate(state.activeCandidateId);
+  else {
+    state.activeCandidateId = null;
+    $("#candidate-detail").innerHTML = '<p class="empty">选择一份候选查看。</p>';
+  }
 }
 
 function renderCandidates() {
@@ -571,9 +577,17 @@ function wireUi() {
   document.querySelectorAll("[data-tab]").forEach(button => button.onclick = () => switchTab(button.dataset.tab));
 }
 
+const reviewWorkspace = window.StoneReviewWorkspace.create({
+  request: api, memoryId: state.threadId, currentProfile,
+  rules: selectedRules, instruction: combinedAdditionalInstruction,
+  chunkKb: () => $("#chunk-kb").value,
+  refresh: loadCandidates, openCandidate,
+});
+
 async function init() {
   if (!state.threadId) throw new Error("缺少当前记忆体标识，请从 Stone Memory 插件工坊进入。");
   wireUi();
+  reviewWorkspace.mount();
   const libraryResult = await api(`/review-lab/api/libraries?threadId=${encodeURIComponent(state.threadId)}`);
   state.library = libraryResult.libraries?.find(row => row.memoryId === state.threadId || row.threadId === state.threadId) || null;
   state.providers = libraryResult.providers || [];

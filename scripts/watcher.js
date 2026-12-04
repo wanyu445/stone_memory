@@ -250,6 +250,7 @@ async function flushSync(tid, bindingId = null) {
       const actions = resolveAutomaticActions(config);
       if (actions.sync) {
         const targets = enabledWatcherBindings(tid)
+          .filter(binding => binding.provider !== "dsh")
           .filter(binding => !requestedIds || requestedIds.includes(binding.id));
         for (const binding of targets) await syncFromThread(tid, binding.id);
       }
@@ -313,6 +314,11 @@ function watchMemoryBindings(tid) {
       const signature = `${binding.sessionRoot || ""}\0${binding.externalThreadId || ""}\0${binding.threadFile || ""}`;
       if (watchers.get(binding.id)?.signature === signature) continue;
       watchers.get(binding.id)?.watcher?.close();
+      if (binding.provider === "dsh") {
+        watchers.set(binding.id, { signature, watcher: null });
+        log(`[${tid}/${binding.id}] DSH 实时归档由宿主 session/event 插件接管`);
+        continue;
+      }
       if (!binding.threadFile) {
         if (!watchers.has(binding.id)) log(`[${tid}/${binding.id}] 找不到绑定线程文件，将等待巡检重新发现`);
         watchers.set(binding.id, { signature, watcher: null });

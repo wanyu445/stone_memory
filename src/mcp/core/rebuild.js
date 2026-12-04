@@ -1,5 +1,6 @@
 const { fs, path, os, execFileSync, buildMcpRebuildRequest, buildMcpRebuildPreviewArgs, buildMcpRebuildExecuteArgs, PROJECT_ROOT, rebuildPreviews, loadConfig } = require("./shared");
 const { resolveMcpRebuildTarget } = require("../../services/mcp-rebuild-target");
+const { getRebuildStrategy } = require("../../services/rebuild-strategy");
 
 function previewKey(resolved) {
   return `${resolved.threadId}\0${resolved.bindingId || ""}`;
@@ -45,9 +46,7 @@ function toolRebuildPreview(args) {
       cwd: PROJECT_ROOT,
     });
     rebuildPreviews.set(previewKey(resolved), request);
-    const nextStep = resolved.runtime === "codex"
-      ? "确认结果无误后，可调用 stmem_memory_rebuild 立即 apply；完成后必须立刻完全重启 Codex/app-server。"
-      : "确认结果无误后，可调用 stmem_memory_rebuild 将这组原样参数写入 Claude Code 安全队列。";
+    const nextStep = getRebuildStrategy(resolved.runtime).previewNextStep;
     return `${output.trim()}\n\n这是只读 dry-run。${nextStep}`;
   } catch (err) {
     throw new Error(`重建预览失败: ${String(err.stderr || err.message).trim()}`);
@@ -85,9 +84,7 @@ function toolRebuild(args) {
       cwd: PROJECT_ROOT,
     });
     rebuildPreviews.delete(key);
-    return resolved.runtime === "codex"
-      ? `线程 ${resolved.threadId} 已完成 rebuild apply。请不要继续发送消息，立即完全重启 Codex/app-server；重启前继续对话可能写入旧文件描述符并丢失。`
-      : `已将线程 ${resolved.threadId} 的 rebuild 写入安全队列。不会在当前活动会话中改写线程；下一次 Claude Code 主 MCP 重新载入时将通过 stmem CLI 自动应用。`;
+    return getRebuildStrategy(resolved.runtime).completionMessage(resolved.threadId);
   } catch (err) {
     throw new Error(`重建执行失败: ${String(err.stderr || err.message).trim()}`);
   } finally {

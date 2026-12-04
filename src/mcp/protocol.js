@@ -1,6 +1,11 @@
 // A frame's Content-Length counts UTF-8 bytes, including across pipe chunks.
 function startTransport(handle, { input = process.stdin, output = process.stdout } = {}) {
   let data = Buffer.alloc(0);
+  let framing = "jsonl";
+  const notify = method => {
+    const text = JSON.stringify({ jsonrpc: "2.0", method });
+    output.write(framing === "jsonl" ? `${text}\n` : `Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`);
+  };
   const keepAlive = setInterval(() => {}, 60_000);
   input.once("end", () => clearInterval(keepAlive));
   input.on("data", chunk => {
@@ -23,6 +28,7 @@ function startTransport(handle, { input = process.stdin, output = process.stdout
         mode = "jsonl";
       }
       if (!body) continue;
+      framing = mode;
       let message;
       try { message = JSON.parse(body); } catch { continue; }
       const respond = (id, result) => {
@@ -33,6 +39,8 @@ function startTransport(handle, { input = process.stdin, output = process.stdout
     }
   });
   input.resume();
-  return () => clearInterval(keepAlive);
+  const dispose = () => clearInterval(keepAlive);
+  dispose.notify = notify;
+  return dispose;
 }
 module.exports = { startTransport };

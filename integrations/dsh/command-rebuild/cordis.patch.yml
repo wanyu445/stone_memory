@@ -1,0 +1,26 @@
+# Stone Memory DSH host integration bundle.
+# Runtime policy remains in Stone's Binding/watcher configuration; this patch
+# mounts the host bridge, the official DSH MCP client, and the standalone
+# tool-result pruner used by /rebuild (not by the compaction backend).
+
+- insert:
+    - id: stone-memory
+      name: 'stone-memory-dsh-command-rebuild'
+    - id: stone-memory-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: stmem
+        transport: stdio
+        command: stmem
+        args: ['mcp', 'serve']
+        env:
+          STMEM_SKIP_PENDING_REBUILDS: '1'
+          STMEM_DSH_TOOL_POLICY: '1'
+
+- id: tool-result-pruner
+  name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+  disabled: false
+  config:
+    thresholdChars: 500
+    headChars: 300
+    tailChars: 150

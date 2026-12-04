@@ -22,7 +22,7 @@ const { FullArchive, dateKeyFromTs } = require("../src/services/memory-archive")
 const { getCfg, getThreadDir } = require("../src/config");
 const { resolveDateFile, listDateFiles } = require("../src/lib/archive-paths");
 const { serializeJsonl } = require("../src/lib/jsonl");
-const { readFeelings: readDatabaseFeelings, readMessages } = require("../src/storage/memory-reader");
+const { readFeelings: readDatabaseFeelings } = require("../src/storage/memory-reader");
 const { itemKey, conversationWindow, loadRebuildPlan } = require("../src/services/rebuild-workbench");
 const { isSystemInjection } = require("../src/lib/thread-message-filter");
 const { previewRebuildArchiveCatchup, applyRebuildArchiveCatchup } = require("../src/services/rebuild-archive-catchup");
@@ -51,12 +51,18 @@ function initThreadPaths(threadId) {
   RULES_DIR = path.join(THREAD_BASE, "rules");
   DEFAULT_WINDOW_DAYS = getCfg("windowDays", threadId, 1);
 }
-const { automaticRetainWindow, buildMemoryBlocks, resolveLatestFeelingWatermark, selectRebuildFeelings } = require("../src/services/thread-rebuilder");
+const {
+  buildFragmentWindows, buildMemoryBlocks, loadRetainResolutionContext,
+  resolveLatestFeelingWatermark, selectRebuildFeelings,
+} = require("../src/services/thread-rebuilder");
 
 function loadRetainConfig() {
   try {
     const raw = fs.readFileSync(RETAIN_CONFIG_FILE, "utf8");
-    return JSON.parse(raw);
+    const config = JSON.parse(raw);
+    config.retain = Object.fromEntries(Object.entries(config.retain || {})
+      .filter(([, value]) => value?.anchor !== false));
+    return config;
   } catch {
     return { retain: {} };
   }
@@ -383,34 +389,10 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
   const selectedPreWindow = selection.selected;
   console.log(`[rebuild] Summary selection: ${preWindow.length} candidates → ${selectedPreWindow.length} selected (latest=${summaryFilter.summaryLimit || "all"}, minImportance=${summaryFilter.minImportance || 0}, protected=${selection.protectedCount}, overflow=${selection.overflow})`);
 
-  // 标记哪些 feelings 需要保留原文 (按 feeling.id 匹配)
-  for (const f of selectedPreWindow) {
-    if (retainMap[f.id]) f.retainOriginal = true;
-  }
-  const retainFeelings = selectedPreWindow.filter((f) => f.retainOriginal);
-  const retainIds = new Set(retainFeelings.map((f) => f.id));
-
-  // 构建片段窗口: 优先使用 config 中的 startUtc/endUtc, 否则自动计算
-  const fragmentWindows = [];
-  for (const f of retainFeelings) {
-    const cfg = retainMap[f.id] || {};
-
-    let startUtc, endUtc;
-
-    if (cfg.startUtc && cfg.endUtc) {
-      // 使用 config 中的精确时间戳
-      startUtc = cfg.startUtc;
-      endUtc = cfg.endUtc;
-    } else {
-      if (!f.utcTime) continue;
-      const globalIdx = allFeelings.indexOf(f);
-      const nextUtc=globalIdx >= 0 && globalIdx < allFeelings.length - 1 ? allFeelings[globalIdx + 1].utcTime : null;
-      const automatic=automaticRetainWindow(f.utcTime,nextUtc,messages);
-      startUtc=automatic.startUtc;
-      endUtc=automatic.endUtc;
-    }
-    fragmentWindows.push({ feeling: f, startUtc, endUtc });
-  }
+  const retainContext = loadRetainResolutionContext(path.join(THREAD_BASE, "memory"), currentThreadId);
+  const { retainFeelings, retainIds, fragmentWindows } = buildFragmentWindows(
+    selectedPreWindow, retainContext.feelings, retainContext.messages, retainMap,
+  );
 
   // 从 archive 加载碎片消息
   const fragmentArchive = {}; // date → [{timestamp, type, text}]
@@ -420,7 +402,7 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
     const date = fw.feeling.date;
     if (!date) continue;
     const entries = [];
-    for (const obj of readMessages(path.join(THREAD_BASE, "memory"), { threadId: currentThreadId, from: fw.startUtc, to: fw.endUtc })) {
+    for (const obj of retainContext.messages) {
       try {
         if (obj.timestamp) {
           const t = new Date(obj.timestamp).getTime(), s = new Date(fw.startUtc).getTime(), e = new Date(fw.endUtc).getTime();

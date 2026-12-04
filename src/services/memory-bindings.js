@@ -36,8 +36,10 @@ function normalizeBindingInput(memoryId, input = {}) {
   const mode = String(input.mode || "parallel").trim();
   if (!MODES.has(mode)) throw new Error(`不支持的 Binding 模式：${mode}`);
   const capabilities = input.capabilities && typeof input.capabilities === "object" ? input.capabilities : {};
+  const requestedId = String(input.id || "").trim();
+  if (requestedId && !/^binding_[a-z0-9_-]+$/u.test(requestedId)) throw new Error("Binding ID 格式无效");
   return {
-    id: stableId("binding", [memoryId, provider, externalThreadId, threadFile]),
+    id: requestedId || stableId("binding", [memoryId, provider, externalThreadId, threadFile]),
     memoryId,
     provider,
     externalThreadId,

@@ -58,6 +58,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .primary:disabled { cursor: not-allowed; opacity: .45; transform: none; }
 .secondary { color: var(--pine-800); background: var(--moss-100); border-color: var(--moss-200); font-weight: 650; }
 .secondary:hover { background: var(--moss-200); }
+.secondary:disabled { cursor: not-allowed; opacity: .45; }
 .ghost { min-height: 42px; color: var(--pine-700); background: transparent; padding: 0 14px; }
 .ghost:hover { background: var(--moss-100); }
 .danger-button { min-height: 48px; padding: 0 22px; color: white; background: var(--danger); border: 1px solid transparent; border-radius: 999px; font-weight: 680; }

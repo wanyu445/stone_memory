@@ -37,6 +37,10 @@ function resolveMcpRebuildTarget(args = {}, cfg = {}, options = {}) {
     binding = getPrimary(memoryId);
   }
 
+  if (binding.provider === "dsh") {
+    throw new Error("DSH 重建必须从目标桌面会话内调用 /rebuild；通用 MCP 文件预览尚未接通");
+  }
+
   const resolvedThreadFile = binding.resolvedThreadFile
     || findFile(binding.sessionRoot, binding.externalThreadId);
   if (!resolvedThreadFile) throw new Error(`目标 Binding 的线程文件已失效：${binding.externalThreadId}`);

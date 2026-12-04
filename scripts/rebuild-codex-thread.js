@@ -16,10 +16,10 @@ const path = require("path");
 const { FullArchive, dateKeyFromTs } = require("../src/services/memory-archive");
 const {
   loadInjectableFeelings, loadRetainConfig,
-  buildFragmentWindows, buildMemoryBlocks, resolveLatestFeelingWatermark, selectRebuildFeelings,
+  loadRetainResolutionContext, buildFragmentWindows, buildMemoryBlocks,
+  resolveLatestFeelingWatermark, selectRebuildFeelings,
 } = require("../src/services/thread-rebuilder");
 const { getCfg, getThreadDir } = require("../src/config");
-const { readMessages } = require("../src/storage/memory-reader");
 const { itemKey, conversationWindow, loadRebuildPlan } = require("../src/services/rebuild-workbench");
 const { buildCodexSessionMeta, validateCodexRebuildOutput } = require("../src/services/codex-session-meta");
 const { isSystemInjection } = require("../src/lib/thread-message-filter");
@@ -241,7 +241,10 @@ function main() {
   const selection = selectRebuildFeelings(preWindow, { ...summaryFilter, protectedIds });
   const selectedPreWindow = selection.selected;
   console.log(`[codex-rebuild] Summary selection: ${preWindow.length} candidates → ${selectedPreWindow.length} selected (latest=${summaryFilter.summaryLimit || "all"}, minImportance=${summaryFilter.minImportance || 0}, protected=${selection.protectedCount}, overflow=${selection.overflow})`);
-  const { retainFeelings, retainIds, fragmentWindows, msgInFragment } = buildFragmentWindows(selectedPreWindow, allFeelings, messages, retainMap);
+  const retainContext = loadRetainResolutionContext(memoryDir, threadId);
+  const { retainFeelings, retainIds, fragmentWindows } = buildFragmentWindows(
+    selectedPreWindow, retainContext.feelings, retainContext.messages, retainMap,
+  );
 
   // 从 archive 按 UTC 窗口加载碎片消息（与 rebuild-thread.js 一致）
   const archiveDir = path.join(getThreadDir(threadId), "memory", "archive");
@@ -251,7 +254,7 @@ function main() {
   for (const fw of fragmentWindows) {
     const date = fw.feeling.date;
     if (!date) continue;
-    for (const obj of readMessages(path.join(getThreadDir(threadId), "memory"), { threadId, from: fw.startUtc, to: fw.endUtc })) {
+    for (const obj of retainContext.messages) {
       try {
         if (obj.timestamp) { const t = new Date(obj.timestamp).getTime(), s = new Date(fw.startUtc).getTime(), e = new Date(fw.endUtc).getTime(); if (t >= s && t < e) {
           if (!fragmentArchive[date]) fragmentArchive[date] = [];

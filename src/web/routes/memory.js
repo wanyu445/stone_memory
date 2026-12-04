@@ -9,7 +9,9 @@ const { MemoryStore } = require("../../storage/memory-store");
 const { getThreadDir } = require("../../config");
 const { paginate } = require("../view-models");
 const { NOT_HANDLED } = require("../route-result");
-const { parseFeelingTime, feelingToUtc, automaticRetainWindow } = require("../../services/thread-rebuilder");
+const {
+  loadRetainConfig, loadRetainResolutionContext, resolveRetainWindow,
+} = require("../../services/thread-rebuilder");
 
 function memoryExportPayload(store, settings) {
   const messages = store.db.prepare("SELECT * FROM messages WHERE thread_id=? ORDER BY timestamp,message_seq").all(settings.memoryId);
@@ -35,6 +37,25 @@ function sendMemoryExport(res, payload) {
     "cache-control": "no-store",
   });
   res.end(body);
+}
+
+function retainPreviewPayload(threadId, id) {
+  const memoryDir=path.join(getThreadDir(threadId),"memory");
+  const context=loadRetainResolutionContext(memoryDir,threadId);
+  const feeling=context.feelings.find(row=>row.id===id);
+  if(!feeling)throw new Error("摘要不存在");
+  const config=loadRetainConfig(path.join(memoryDir,"retain-config.json"));
+  const window=resolveRetainWindow(feeling,context.feelings,context.messages,config.retain||{});
+  const startMs=window?new Date(window.startUtc).getTime():NaN,endMs=window?new Date(window.endUtc).getTime():NaN;
+  const rows=context.messages.map(row=>{
+    const time=new Date(row.timestamp).getTime();
+    const selected=Number.isFinite(time)&&Number.isFinite(startMs)&&Number.isFinite(endMs)&&time>=startMs&&time<endMs;
+    return {...row,selected};
+  }).filter(row=>row.sourceDate===feeling.date||row.selected);
+  return {
+    feeling:{id:feeling.id,content:feeling.content,sourceDate:feeling.date},
+    startUtc:window?.startUtc||null,endUtc:window?.endUtc||null,rows,
+  };
 }
 
 async function handleMemory(req, res, url) {
@@ -111,26 +132,7 @@ async function handleMemoryActions(req, res, url) {
   if(req.method==="GET"&&retainPreviewMatch){
     const threadId=decodeURIComponent(retainPreviewMatch[1]),id=String(url.searchParams.get("id")||"");
     publicThreadSettings(threadId);
-    const store=new MemoryStore({memoryDir:path.join(getThreadDir(threadId),"memory"),threadId});
-    try{
-      const feeling=store.db.prepare("SELECT * FROM feelings WHERE thread_id=? AND id=?").get(threadId,id);
-      if(!feeling)throw new Error("摘要不存在");
-      const parsed=parseFeelingTime(feeling.content),eventTime=feeling.event_time||(parsed?feelingToUtc({...parsed,date:feeling.source_date}):null);
-      const all=store.listFeelings(),index=all.findIndex(row=>row.id===id),next=index>=0?all.slice(index+1).find(row=>row.event_time||parseFeelingTime(row.content)?.hour!=null):null;
-      let nextEventUtc=null;
-      if(next){
-        const nextParsed=parseFeelingTime(next.content);
-        nextEventUtc=next.event_time||(nextParsed?feelingToUtc({...nextParsed,date:next.source_date}):null);
-      }
-      const dayMessages=store.listMessages({date:feeling.source_date});
-      const automatic=automaticRetainWindow(eventTime,nextEventUtc,dayMessages);
-      const startUtc=automatic?.startUtc||null,endUtc=automatic?.endUtc||null;
-      let config={retain:{}};try{config={...config,...JSON.parse(fs.readFileSync(path.join(getThreadDir(threadId),"memory","retain-config.json"),"utf8"))};}catch{}
-      const saved=config.retain?.[id]||{},effectiveStart=saved.startUtc||startUtc,effectiveEnd=saved.endUtc||endUtc;
-      const startMs=effectiveStart?new Date(effectiveStart).getTime():NaN,endMs=effectiveEnd?new Date(effectiveEnd).getTime():NaN;
-      const rows=dayMessages.map(row=>{const time=new Date(row.timestamp).getTime();return {...row,selected:Number.isFinite(time)&&Number.isFinite(startMs)&&Number.isFinite(endMs)&&time>=startMs&&time<endMs};});
-      return json(res,200,{feeling:{id:feeling.id,content:feeling.content,sourceDate:feeling.source_date},startUtc:effectiveStart,endUtc:effectiveEnd,rows});
-    }finally{store.close();}
+    return json(res,200,retainPreviewPayload(threadId,id));
   }
 
   const ruleActionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/rules\/([^/]+)\/(enable|disable)$/);
@@ -140,4 +142,4 @@ async function handleMemoryActions(req, res, url) {
   return NOT_HANDLED;
 }
 
-module.exports = { handleMemory, handleMemoryActions, memoryExportPayload, sendMemoryExport };
+module.exports = { handleMemory, handleMemoryActions, memoryExportPayload, sendMemoryExport, retainPreviewPayload };

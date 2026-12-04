@@ -33,6 +33,7 @@ if (!cmd || cmd === "--help" || cmd === "-h") {
   stmem import --revert <批次ID> --memory <id>    预览撤回（加 --apply 执行）
   stmem tool-policy status|detect|filtered|preview|apply|unfilter-preview|unfilter|reset-cleaning|rollback-formatting --memory <id>  检测并配置全量对话清洗
   stmem binding list|add|discover-successors|import|batches|revert    多端绑定、fork 后继发现与可逆对话导入
+  stmem sync --memory <id> [--binding <id>]     统一增量同步；DSH 宿主另传 --source 逻辑快照
   stmem module <模块ID> <action> [--batch-file <json>] 运行 manifest 登记的开发者模块命令
   stmem mine [--memory <id>] --all                  挖掘全部未处理日期，生成feelings + features
   stmem mine [--memory <id>] [--date <YYYY-MM-DD>]  挖掘单日 feelings + features
@@ -71,6 +72,9 @@ if (!cmd || cmd === "--help" || cmd === "-h") {
                                                 管理主题 Markdown 笔记本
   stmem module list|inspect|paths|audit          查看模块、统一路径与执行模块契约审计
   stmem module mcp status|enable|disable        模块 MCP 状态与显式启停（默认 dry-run，--apply 写入）
+  stmem mcp serve                              以前台 stdio 方式启动 Stone MCP server
+  stmem dsh tools [--validate|--apply]          查看或更新 DSH Core 工具允许列表（JSON 从 stdin 输入）
+  stmem dsh context set                         从 stdin 保存首次 /rebuild 的 DSH 会话上下文
   stmem web [--host 地址] [--port 4173]          前台启动本地记忆管理前端（兼容旧用法）
   stmem web start|stop|restart|status            管理后台前端进程；后台自动监听 Web 后端源码
   stmem web dev [--host 地址] [--port 4173]      前台开发模式；后端源码变化自动重启
@@ -166,6 +170,18 @@ switch (cmd) {
       console.error(`[module] error: ${error.message}`);
       process.exit(1);
     });
+    break;
+  case "mcp":
+    try {
+      require(path.join(SCRIPTS, "stmem-mcp")).runMcpCommand(process.argv.slice(3));
+    } catch (error) {
+      console.error(`[mcp] ${error.message}`);
+      process.exit(1);
+    }
+    break;
+  case "dsh":
+    try { require(path.join(SCRIPTS, "stmem-dsh-tools")).run(process.argv.slice(3)); }
+    catch (error) { console.error(`[dsh] ${error.message}`); process.exitCode = 1; }
     break;
   case "rebuild":
     require(path.join(SCRIPTS, "stmem-rebuild"));

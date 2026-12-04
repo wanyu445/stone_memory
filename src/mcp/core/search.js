@@ -1,4 +1,4 @@
-const { fs, path, getThreadDir, runSubagent, SEARCH_THREAD_ID, loadConfig, log, resolveThread } = require("./shared");
+const { fs, path, getThreadDir, runSubagent, SEARCH_ONLY, SEARCH_THREAD_ID, loadConfig, log, resolveThread } = require("./shared");
 const { runDeepSearch } = require("../../services/deep-search-service");
 
 function toolMemorySearch(args) {
@@ -56,9 +56,12 @@ function toolInternalKeywordSearch(args) {
   const query = typeof args.query === "string" ? args.query.trim() : "";
   if (!query) return "请输入关键词。";
   const { searchByKeyword } = require("../../services/memory-keyword-search");
+  const threadId = SEARCH_ONLY
+    ? SEARCH_THREAD_ID
+    : resolveThread(args, loadConfig()).threadId;
   const result = searchByKeyword(query, {
     maxResults: Math.min(5, Math.max(1, Number(args.maxResults) || 3)),
-    threadId: SEARCH_THREAD_ID,
+    threadId,
   });
   const text = result.text || "未找到匹配记忆。";
   log(`deep search tool=keyword durationMs=${Date.now() - startedAt} hits=${result.hits?.length || 0} resultChars=${text.length}`);
@@ -71,6 +74,9 @@ function toolInternalArchiveContext(args) {
   if (!keywords.length) return "请输入至少一个两字以上的关键词。";
   const { searchArchiveContext } = require("../../services/memory-keyword-search");
   const mode = args.mode === "pattern" ? "pattern" : "event";
+  const threadId = SEARCH_ONLY
+    ? SEARCH_THREAD_ID
+    : resolveThread(args, loadConfig()).threadId;
   const requestedMaxDays = Number(args.maxDays);
   const result = searchArchiveContext(String(args.feelingDate || ""), keywords, {
     maxDays: Number.isFinite(requestedMaxDays) && requestedMaxDays > 0
@@ -78,7 +84,7 @@ function toolInternalArchiveContext(args) {
       : (mode === "pattern" ? 30 : 3),
     skipBefore: args.skipBefore || null,
     mode,
-    threadId: SEARCH_THREAD_ID,
+    threadId,
   });
   const text = result.text || "未找到相关原文。";
   log(`deep search tool=archive mode=${mode} durationMs=${Date.now() - startedAt} snippets=${result.snippets?.length || 0} resultChars=${text.length}`);

@@ -3,9 +3,9 @@ function number(output, pattern) {
   return match?Number(String(match[1]).replace(/,/g,"")):null;
 }
 
-function parseRebuildDryRun(output) {
+function parseRebuildDryRun(output, runtime) {
+  require("./rebuild-strategy").getRebuildStrategy(runtime);
   const text=String(output||"");
-  const runtime=/\[codex-rebuild\]/.test(text)?"codex":"claude";
   const windowMatch=text.match(/Window:\s*(\d+)\s*days\s*\((?:cutoff:|since)\s*([^)]+)\)/i);
   const watermarkMatch=text.match(/Retention mode:\s*watermark\s*\(feeling\s+([^,]+),\s*since\s+([^)]+)\)/i);
   const watermarkFallback=/Retention mode:\s*active-days\s*\(watermark unavailable\)/i.test(text);

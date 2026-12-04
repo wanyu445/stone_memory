@@ -55,6 +55,8 @@ const BUILTIN_RUNTIMES = {
   },
 };
 
+const SUBAGENT_TYPES = Object.freeze(["claude", "codex"]);
+
 function getRuntimeConfig(runtimeName) {
   const cfg = loadConfig();
   const runtimes = cfg.runtimes || {};
@@ -65,18 +67,18 @@ function runtimeType(runtimeName, runtimeConfig = getRuntimeConfig(runtimeName))
   if (!runtimeConfig) return null;
   const explicit = String(runtimeConfig.type || runtimeConfig.adapter || "").trim().toLowerCase();
   if (explicit) {
-    if (!["claude", "codex"].includes(explicit)) {
+    if (!SUBAGENT_TYPES.includes(explicit)) {
       throw new Error(`Unsupported subagent runtime type: ${explicit}`);
     }
     return explicit;
   }
-  if (["claude", "codex"].includes(runtimeName)) return runtimeName;
+  if (SUBAGENT_TYPES.includes(runtimeName)) return runtimeName;
 
   const invocation = commandInvocation(runtimeConfig.command);
   const commandParts = [invocation.file, ...invocation.args];
   for (const part of commandParts) {
     const executable = path.basename(String(part)).replace(/\.(?:cmd|exe)$/iu, "").toLowerCase();
-    if (executable === "claude" || executable === "codex") return executable;
+    if (SUBAGENT_TYPES.includes(executable)) return executable;
   }
   throw new Error(
     `Unsupported subagent runtime: ${runtimeName}. Set runtimes.${runtimeName}.type to "claude" or "codex".`,
@@ -183,55 +185,68 @@ function normalizeClaudeInvocation(invocation, env = process.env) {
   return { ...invocation, args };
 }
 
+const SUBAGENT_ADAPTERS = Object.freeze({
+  claude: Object.freeze({
+    normalize(invocation, opts) {
+      return normalizeClaudeInvocation(invocation, {
+        ...process.env,
+        ...(invocation.env || {}),
+        ...(opts.env || {}),
+      });
+    },
+    configure(invocation, { flags, opts }) {
+      if (opts.mcpConfig && flags.mcpConfig) appendOption(invocation.args, flags.mcpConfig, opts.mcpConfig);
+      if (opts.strictMcpConfig) invocation.args.push("--strict-mcp-config");
+      if (opts.permissionMode) appendOption(invocation.args, "--permission-mode", opts.permissionMode);
+      if (Array.isArray(opts.allowedTools) && opts.allowedTools.length) {
+        invocation.args.push(`--allowedTools=${opts.allowedTools.join(",")}`);
+      }
+      return invocation;
+    },
+  }),
+  codex: Object.freeze({
+    configure(invocation, { opts }) {
+      if (opts.mcpConfig) appendCodexMcpConfig(invocation.args, opts.mcpConfig, { allowedTools: opts.allowedTools });
+      if (opts.codexProvider) appendCodexProviderConfig(invocation.args, opts.codexProvider);
+      if (opts.strictMcpConfig) {
+        // ChatGPT Apps and plugins can start transports independently of the
+        // explicit local search MCP supplied to this delegate.
+        appendOption(invocation.args, "-c", "features.apps=false");
+        appendOption(invocation.args, "-c", "features.plugins=false");
+      }
+      return invocation;
+    },
+    appendReasoning(invocation, reasoning) {
+      appendOption(invocation.args, "-c", `model_reasoning_effort=${JSON.stringify(reasoning)}`);
+    },
+    resolveProvider(config, threadId) {
+      return threadId ? codexProviderFromConfig(config, threadId) : null;
+    },
+  }),
+});
+
 function buildStdinInvocation(runtimeName, opts = {}) {
   const rt = getRuntimeConfig(runtimeName);
   if (!rt) throw new Error(`Unknown runtime: ${runtimeName}. Add it to stmem.json → runtimes.`);
   const type = runtimeType(runtimeName, rt);
+  const adapter = SUBAGENT_ADAPTERS[type];
+  if (!adapter) throw new Error(`Unsupported subagent runtime type: ${type}`);
   const flags = rt.flags || {};
   let invocation = commandInvocation(rt.command);
-  if (type === "claude") {
-    invocation = normalizeClaudeInvocation(invocation, {
-      ...process.env,
-      ...(invocation.env || {}),
-      ...(opts.env || {}),
-    });
-  }
+  invocation = adapter.normalize ? adapter.normalize(invocation, opts) : invocation;
   if (opts.opsFile && flags.systemPrompt && fs.existsSync(opts.opsFile)) {
     appendOption(invocation.args, flags.systemPrompt, opts.opsFile);
   }
-  if (opts.mcpConfig && flags.mcpConfig) {
-    appendOption(invocation.args, flags.mcpConfig, opts.mcpConfig);
-  } else if (opts.mcpConfig && type === "codex") {
-    appendCodexMcpConfig(invocation.args, opts.mcpConfig, { allowedTools: opts.allowedTools });
-  }
-  if (type === "codex" && opts.codexProvider) {
-    appendCodexProviderConfig(invocation.args, opts.codexProvider);
-  }
-  if (type === "codex" && opts.strictMcpConfig) {
-    // ChatGPT Apps are enabled independently of user config and can start a
-    // remote MCP transport even with --ignore-user-config. Search delegates
-    // only need the explicitly supplied local MCP server.
-    appendOption(invocation.args, "-c", "features.apps=false");
-    appendOption(invocation.args, "-c", "features.plugins=false");
-  }
-  if (type === "claude" && opts.strictMcpConfig) {
-    invocation.args.push("--strict-mcp-config");
-  }
-  if (type === "claude" && opts.permissionMode) {
-    appendOption(invocation.args, "--permission-mode", opts.permissionMode);
-  }
-  if (type === "claude" && Array.isArray(opts.allowedTools) && opts.allowedTools.length) {
-    invocation.args.push(`--allowedTools=${opts.allowedTools.join(",")}`);
-  }
+  invocation = adapter.configure ? adapter.configure(invocation, { flags, opts }) : invocation;
   if (opts.model && flags.model) {
     appendOption(invocation.args, flags.model, normalizeModelName(opts.model, { required: true }));
   }
   if (opts.reasoning) {
-    if (type !== "codex") throw new Error("reasoning effort is only supported by the Codex subagent");
+    if (!adapter.appendReasoning) throw new Error("reasoning effort is only supported by the Codex subagent");
     if (!["minimal", "low", "medium", "high", "xhigh"].includes(opts.reasoning)) {
       throw new Error("unsupported Codex reasoning effort");
     }
-    appendOption(invocation.args, "-c", `model_reasoning_effort=${JSON.stringify(opts.reasoning)}`);
+    adapter.appendReasoning(invocation, opts.reasoning);
   }
   return invocation;
 }
@@ -332,6 +347,8 @@ function runSubagent(prompt, opts = {}) {
   const rt = getRuntimeConfig(runtimeName);
   if (!rt) throw new Error(`Unsupported subagent runtime: ${runtimeName}`);
   const type = runtimeType(runtimeName, rt);
+  const adapter = SUBAGENT_ADAPTERS[type];
+  if (!adapter) throw new Error(`Unsupported subagent runtime type: ${type}`);
 
   // 替换 ops 文件中的 {{placeholders}} → 线程实际路径
   if (opsFile && threadId && fs.existsSync(opsFile)) {
@@ -357,9 +374,7 @@ function runSubagent(prompt, opts = {}) {
     finalPrompt = `${opsContent}\n\n---\n\n${prompt}`;
   }
 
-  const codexProvider = type === "codex" && threadId
-    ? codexProviderFromConfig(loadConfig(), threadId)
-    : null;
+  const codexProvider = adapter.resolveProvider?.(loadConfig(), threadId) || null;
   const baseInvocation = buildStdinInvocation(runtimeName, {
     ...opts, opsFile, mcpConfig, model: model || codexProvider?.model, reasoning, codexProvider,
   });

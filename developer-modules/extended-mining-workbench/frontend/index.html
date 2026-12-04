@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body class="stone-theme-enabled">
-  <stone-module-page eyebrow="EXTENDED MINING WORKBENCH" title="拓展挖掘台" description="按连续日期批量生成候选；不会自动采用、不会自动 rebuild。">
+  <stone-module-page eyebrow="EXTENDED MINING WORKBENCH" title="拓展挖掘台" description="批量挖掘、多模型比较与逐条混选；确认后才成为正式记忆。">
     <small slot="meta" id="library-meta">正在读取当前记忆体……</small>
 
     <section class="panel dates-panel">
@@ -106,6 +106,18 @@
       </nav>
       <div id="status" class="status hidden"></div>
       <div id="candidates-view" class="view hidden">
+        <section class="review-workspace" aria-labelledby="review-title">
+          <h2 id="review-title">逐条比较与混选</h2>
+          <p class="help">先选择同一天的候选，勾选要保留的条目。修改与融合只生成新候选，正式采用前仍可检查。</p>
+          <label>审阅日期<select id="review-date"></select></label>
+          <div class="review-actions"><button type="button" class="quiet-action" id="add-review-model">加入上方配置的模型</button><button type="button" class="quiet-action" id="generate-review-models">为这一天生成多模型候选</button></div>
+          <ul id="review-models" class="review-models"></ul>
+          <p class="help" id="review-generation-status" role="status"></p>
+          <div class="review-actions"><button type="button" class="quiet-action" id="clear-review-selection">清空勾选</button><button type="button" class="quiet-action" id="save-review-mix">生成混选候选</button><button type="button" class="quiet-action" id="fuse-review-mix">混选后融合同一事件</button></div>
+          <p class="help" id="review-selection-status" role="status"></p>
+          <div id="review-comparison" class="review-comparison"></div>
+          <p class="help" id="review-message" role="status"></p>
+        </section>
         <div id="candidate-list" class="item-list"><p class="empty">尚无候选。</p></div>
         <div id="candidate-detail" class="detail"><p class="empty">选择一份候选查看。</p></div>
       </div>
@@ -124,6 +136,7 @@
       <div class="dialog-actions"><button type="button" class="quiet-action" id="cancel-custom-rule">取消</button><button type="submit" class="primary-action" id="save-custom-rule">添加细则</button></div>
     </form>
   </dialog>
+  <script src="./review.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

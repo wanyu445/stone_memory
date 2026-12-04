@@ -1,6 +1,8 @@
 # Stone Memory DSH 接入插件
 
-当前本地插件包声明并验证兼容 DSH `0.2.2-rc.1`（Cordis `4.1.x`）。升级 DSH 后，先用实际桌面包运行 `smoke.cjs`，再启动 Web/Desktop profile 检查插件激活；不要用 `dsh plugin allow-version` 绕过不匹配的 peerDependencies。
+当前本地插件包声明并验证兼容 DSH `0.2.2-rc.5`、Node `>=24.9.0`（Cordis `4.1.x`）。`engines.dsh` 会让 DSH 在导入插件代码前完成版本检查；升级 DSH 后，先用实际运行时运行 `smoke.cjs`，再启动 Web/Desktop profile 检查插件激活。不要用 `dsh plugin allow-version` 绕过不匹配的版本约束。
+
+本机存在两个独立入口：日常使用的 `/home/eurus/.local/bin/dsh-rc5` 是 rc.5，并由 Node 24.21 驱动；系统 `/usr/bin/dsh` 来自旧的 Desktop rc.1。当前插件版本面向前者。Desktop 升级到 rc.5 之前，不要把这个版本安装到 `desktop` profile；加载器会按设计拒绝 rc.1。
 
 这个插件同时提供三件事：
 
@@ -39,7 +41,7 @@ DSH 深搜不会调用 `src/services/subagent-runner.js`，也不会启动第二
 
 DSH Web 设置页的 **Stone Memory** 区域管理 Core MCP 工具的全局允许列表。默认仅开放绑定、状态、普通搜索、关键词搜索和原文回溯；勾选变更经 `stmem dsh tools --apply` 保存到 DSH profile 的 `stone-tools.json`，MCP 会通知 DSH 刷新工具列表。可用 `stmem dsh tools` 查看当前列表。笔记和做梦工具不在这个全局列表中，仍按当前会话绑定的记忆体及 Stone Web 的模块 MCP 开关决定是否注册。
 
-DSH Desktop 需要先启动一次以初始化 `desktop` profile，然后完全退出桌面应用，再使用桌面安装包自带的 `dsh` 安装本地插件：
+DSH Desktop 升级到 rc.5 后，需要先启动一次以初始化 `desktop` profile，然后完全退出桌面应用，再使用桌面安装包自带的 `dsh` 安装本地插件：
 
 ```bash
 dsh plugin --profile desktop add /home/eurus/stone_memory/integrations/dsh/command-rebuild
@@ -77,12 +79,16 @@ node --test --test-concurrency=1 \
   test/watcher-bindings.test.js
 ```
 
-已安装桌面包 API 烟测（使用临时 Context，不读取用户 profile）：
+本机 rc.5 CLI API 烟测（使用临时 Context，不读取用户 profile）：
 
 ```bash
-ELECTRON_RUN_AS_NODE=1 '/opt/DeepSeek Harness/deepseek-harness' \
-  integrations/dsh/command-rebuild/smoke.cjs \
-  '/opt/DeepSeek Harness/resources/app.asar/dsh/node_modules'
+NODE24=/home/eurus/.local/share/node-v24.21.0/bin/node
+DSH_RC5_ROOT=/home/eurus/.dsh/cli-0.2.2-rc.5/node_modules
+
+"$NODE24" integrations/dsh/command-rebuild/smoke.cjs "$DSH_RC5_ROOT"
+"$NODE24" integrations/dsh/command-rebuild/persistence-smoke.cjs "$DSH_RC5_ROOT"
+/home/eurus/.local/bin/dsh-rc5 --profile web --dump-config
+/home/eurus/.local/bin/dsh-rc5 web --help
 ```
 
-`persistence-smoke.cjs` 和 `export-session.js` 仅保留为底层 SessionPersistence 兼容性诊断，不是实时归档入口。真实桌面 profile 的插件安装、重启后自动加载，以及聊天产生新事件后的 archive/full 落盘仍需单独做运行验收。
+`persistence-smoke.cjs` 和 `export-session.js` 仅保留为底层 SessionPersistence 兼容性诊断，不是实时归档入口。`web --help` 是短生命周期装载检查，不应再在退出时报告 `sessions` 处于 inactive context。真实 profile 中聊天产生新事件后的 archive/full 落盘仍需单独做运行验收。

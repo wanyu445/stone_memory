@@ -127,3 +127,32 @@ test("DSH host wiring subscribes to session events and awaits the turn-end flush
   assert.deepEqual(calls[1].slice(0, 5), ["sync", "--memory", "memory-1", "--binding", "binding-1"]);
   await disposeCapture();
 });
+
+test("DSH host wiring aborts startup backfill when its Cordis scope is disposed", async () => {
+  const { installDshArchiveCapture } = await import("../integrations/dsh/command-rebuild/archive-capture.js");
+  let resolveSessions;
+  let startupSignal;
+  let reads = 0;
+  let disposeCapture;
+  const scoped = {
+    sessionQuery: {
+      listSessions(signal) {
+        startupSignal = signal;
+        return new Promise(resolve => { resolveSessions = resolve; });
+      },
+      async readSession() {
+        reads++;
+        throw new Error("disposed startup backfill must not read a session");
+      },
+    },
+    on() { return () => {}; },
+    effect(factory) { disposeCapture = factory(); },
+  };
+  installDshArchiveCapture({ inject(_dependencies, setup) { setup(scoped); } });
+  assert.equal(startupSignal.aborted, false);
+  await disposeCapture();
+  assert.equal(startupSignal.aborted, true);
+  resolveSessions([{ live: true, header: { id: "late-session" } }]);
+  await Promise.resolve();
+  assert.equal(reads, 0);
+});

@@ -183,10 +183,20 @@ export function installDshArchiveCapture(ctx, config = {}) {
     on("session/created", (session) => capture.schedule(session?.id, 0));
     on("session/disposed", (session) => { void capture.forget(session?.id); });
     on("agent/turn-stopping", async payload => { await capture.flush(payload?.agent?.session?.id); });
-    void query.listSessions().then(records => {
+    // rc.5 makes listSessions cancellable. Abort this startup backfill with the
+    // plugin scope so a short-lived command (for example `dsh web --help`)
+    // cannot finish the query after Cordis has already deactivated services.
+    const startupBackfill = new AbortController();
+    void query.listSessions(startupBackfill.signal).then(records => {
+      if (startupBackfill.signal.aborted) return;
       for (const record of records) if (record.live) capture.schedule(record.header.id, 0);
-    }).catch(error => console.error(`[stone-memory] DSH 启动补账失败：${failureText(error)}`));
+    }).catch(error => {
+      if (!startupBackfill.signal.aborted) {
+        console.error(`[stone-memory] DSH 启动补账失败：${failureText(error)}`);
+      }
+    });
     const dispose = async () => {
+      startupBackfill.abort();
       for (const stop of disposers.splice(0)) stop();
       await capture.dispose();
     };

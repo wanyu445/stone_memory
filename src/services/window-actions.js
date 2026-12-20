@@ -236,4 +236,4 @@ function execute(memoryId, input, apply = false) {
     fail('WINDOW_FAILED');
   }
 }
-module.exports = { execute };
+module.exports = { execute, rebuildMode, rebuildScope, verifyRebuild, queuedFor };

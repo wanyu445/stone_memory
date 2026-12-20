@@ -30,15 +30,19 @@ function resolveRebuildBinding(memoryId, id) {
 
 function requestFromArgs(args, threadId, getCfg) {
   const plan = readPlan(valueAfter(args, "--plan"));
+  // An explicit full request (including an unchecked watermark) is already
+  // frozen by Web/MCP. Only fill defaults for omitted CLI dimensions.
+  const complete = ["--window", "--tool-pairs", "--summary-limit", "--min-importance"].every(k => args.includes(k));
+  const saved = complete ? null : require("../src/services/injection-policy").savedPolicy(threadId,valueAfter(args,"--binding"));
   const { normalizeRebuildRequest } = require("../src/services/rebuild-request");
   return { threadId, ...normalizeRebuildRequest({
     threadId,
     bindingId: valueAfter(args, "--binding") || "",
-    window: valueAfter(args, "--window") ?? getCfg("windowDays", threadId, 1),
-    toolPairs: valueAfter(args, "--tool-pairs") ?? getCfg("keepToolPairs", threadId, 15),
-    summaryLimit: valueAfter(args, "--summary-limit") ?? 0,
-    minImportance: valueAfter(args, "--min-importance") ?? 0,
-    watermark: args.includes("--watermark"),
+    window: valueAfter(args, "--window") ?? saved?.windowDays ?? getCfg("windowDays", threadId, 1),
+    toolPairs: valueAfter(args, "--tool-pairs") ?? saved?.toolPairs ?? getCfg("keepToolPairs", threadId, 15),
+    summaryLimit: valueAfter(args, "--summary-limit") ?? saved?.summaryLimit ?? 0,
+    minImportance: valueAfter(args, "--min-importance") ?? saved?.minImportance ?? 0,
+    watermark: args.includes("--watermark") || (!args.includes("--window") && saved?.watermark === true),
     trigger: valueAfter(args, "--trigger") || "cli",
     excludedMessages: plan.excludedMessages || [],
     excludedTools: plan.excludedTools || [],
@@ -172,10 +176,11 @@ function main() {
   const strategy = getRebuildStrategy(runtime);
   if (args.includes("--dsh-host-plan")) {
     if (!strategy.hostManaged || !binding || binding.provider !== "dsh") throw new Error("--dsh-host-plan 只接受明确的 DSH Binding");
+    const saved = require("../src/services/injection-policy").savedPolicy(threadId,binding.id);
     const result = require("../src/services/dsh-rebuild-plan").buildDshMemoryPlan(threadId, {
       cutoffDate: valueAfter(args, "--cutoff"),
-      summaryLimit: valueAfter(args, "--summary-limit") || 0,
-      minImportance: valueAfter(args, "--min-importance") || 0,
+      summaryLimit: valueAfter(args, "--summary-limit") ?? saved?.summaryLimit ?? 0,
+      minImportance: valueAfter(args, "--min-importance") ?? saved?.minImportance ?? 0,
     });
     console.log(JSON.stringify({ ...result, bindingId: binding.id, externalThreadId: binding.externalThreadId }, null, 2));
     return;

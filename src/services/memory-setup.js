@@ -238,6 +238,15 @@ function validateMemorySettings(current, patch, config = loadConfig()) {
 }
 
 function updateMemorySettings(memoryId, patch, { apply = false } = {}) {
+  if (!apply) return updateUnlocked(memoryId, patch, false);
+  const context = getMemoryContext(memoryId);
+  if (context.layout !== "memory-v1") throw new Error("旧布局记忆体需先完成 memory-layout 迁移后再写分项设置");
+  // 策略与分项设置共用 memory.json，不允许并发读改写吞掉另一项更新。
+  return require('../lib/file-lock').withFileLockSync(path.join(context.root, '.memory-settings.lock'),
+    () => updateUnlocked(memoryId, patch, true));
+}
+
+function updateUnlocked(memoryId, patch, apply) {
   const context = getMemoryContext(memoryId);
   if (context.layout !== "memory-v1") throw new Error("旧布局记忆体需先完成 memory-layout 迁移后再写分项设置");
   const file = path.join(context.root, "memory.json");

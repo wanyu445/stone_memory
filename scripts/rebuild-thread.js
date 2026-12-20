@@ -33,7 +33,6 @@ let FULL_ARCHIVE = null;
 let SESSION_DIR = null;
 let RETAIN_CONFIG_FILE = null;
 let ARCHIVE_DIR = null;
-let RULES_DIR = null;
 let DEFAULT_WINDOW_DAYS = 1;
 let currentThreadId = null;
 let currentExternalThreadId = null;
@@ -48,7 +47,6 @@ function initThreadPaths(threadId) {
   if (!SESSION_DIR) throw new Error("请在 stmem.json 中配置 sessionDir");
   RETAIN_CONFIG_FILE = path.join(THREAD_BASE, "memory", "retain-config.json");
   ARCHIVE_DIR = path.join(THREAD_BASE, "memory", "archive");
-  RULES_DIR = path.join(THREAD_BASE, "rules");
   DEFAULT_WINDOW_DAYS = getCfg("windowDays", threadId, 1);
 }
 const {
@@ -441,7 +439,6 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
   let ruleCount = 0;
   const injectedRuleNames = [];
   try {
-    fs.mkdirSync(RULES_DIR, { recursive: true });
     const { listRules } = require("../src/services/rule-store");
     for (const { name: f, content: text, injected } of listRules(currentThreadId)) {
       if (!injected) continue;
@@ -450,7 +447,7 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
       ruleCount++;
       injectedRuleNames.push(f);
     }
-  } catch {}
+  } catch (error) { throw new Error(`读取人设 / 规则失败，已停止重建：${error.message}`); }
   if (ruleCount > 0) console.log(`[rebuild]   injected ${ruleCount} rules from rules/`);
 
   // 2. Pre-window: 记忆块 + 片段交替注入

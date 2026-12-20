@@ -275,12 +275,10 @@ function main() {
   }));
 
   // 1. 注入 rules/ 下所有 .md 文件
-  const RULES_DIR = path.join(getThreadDir(threadId), "rules");
   const RULE_MARKER = "<!-- stmem-rule:";
   let ruleCount = 0;
   const injectedRuleNames = [];
   try {
-    fs.mkdirSync(RULES_DIR, { recursive: true });
     const { listRules } = require("../src/services/rule-store");
     for (const { name: f, content: text, injected } of listRules(threadId)) {
       if (!injected) continue;
@@ -431,6 +429,7 @@ function main() {
     console.log(`  Memory blocks: ${stats.memoryBlock} | Recent window messages: ${Math.max(0, stats.windowMsg - retainedMessages)} | Function calls: ${stats.functionCall}`);
     console.log(`  Retained messages: ${retainedMessages}`);
     console.log(`  System dropped: ${stats.systemDropped}`);
+    console.log(`  Memory feelings: ${memoryFeelings.length}`);
     console.log(`  Tool pairs preserved: ${pairCount}`);
     console.log(`  Catch-up (apply): full/ +${catchup.pendingFullRows.length}, SQLite ≤${catchup.ingestPreview.candidates}`);
     console.log("  Use --apply to write.");

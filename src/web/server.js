@@ -1110,6 +1110,7 @@ function readableRebuildPreview(threadId, request, stats) {
 
 async function handleApi(req, res, url, { isRemote = false } = {}) {
   if (/^\/api\/libraries\/[^/]+\/schedule$/.test(url.pathname)) return require('./routes/schedule').handleSchedule(req,res,url);
+  if (/^\/api\/libraries\/[^/]+\/strategy$/.test(url.pathname)) return require('./routes/strategy').handleStrategy(req,res,url);
   const flash = url.pathname.match(/^\/api\/libraries\/([^/]+)\/mining\/flash-check$/);
   if (flash && req.method === 'POST') {
     const id = decodeURIComponent(flash[1]);

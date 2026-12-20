@@ -140,8 +140,39 @@ function previewBindingImport(store, bindingId, options = {}) {
   };
 }
 
+// 与正式 ingest 复用清洗、工具事件和消息身份；预览只查询，不在正式库试写再回滚。
+function planBindingHistory(store, bindingId, source) {
+  const { messageIdentity } = require('../lib/message-identity');
+  const before = fileFingerprint(source);
+  const loaded = loadBindingSource(store, bindingId, { source });
+  if (before !== loaded.fingerprint) throw new Error('WINDOW_STALE');
+  const find = store.db.prepare('SELECT 1 FROM messages WHERE thread_id=? AND message_id=?');
+  const seen = new Set();
+  const preview = ingestRecords(loaded.source.records, {
+    format: loaded.source.preview.format,
+    memoryStore: {
+      db: store.db, threadId: store.threadId, memoryDir: store.memoryDir,
+      removeInjectedMemoryBlocks() {}, logConversationFilters() {},
+      insertMessagesDetailed(rows) {
+        let duplicates = 0;
+        for (const row of rows) {
+          const id = messageIdentity(row.timestamp, row.role, row.text);
+          if (seen.has(id) || find.get(store.threadId, id)) duplicates++;
+          else seen.add(id);
+        }
+        return { inserted: seen.size, duplicates, insertedMessageIds: [...seen] };
+      },
+    },
+  });
+  return { loaded, preview };
+}
+
 function applyBindingImport(store, bindingId, options = {}) {
-  const loaded = loadBindingSource(store, bindingId, options);
+  return applyLoadedBindingImport(store, bindingId, loadBindingSource(store, bindingId, options));
+}
+
+function applyLoadedBindingImport(store, bindingId, loaded) {
+  if (loaded.binding.id !== bindingId || loaded.binding.memoryId !== store.threadId) throw new Error('WINDOW_BATCH');
   if (!loaded.binding.enabled) throw new Error("Binding 已停用，不能导入");
   const duplicateBatch = store.db.prepare(`SELECT id,status FROM binding_import_batches
     WHERE memory_id=? AND binding_id=? AND source_fingerprint=? AND status='applied' ORDER BY applied_at DESC LIMIT 1`)
@@ -230,9 +261,11 @@ function revertBindingImport(store, id) {
   }
   const revertedAt = new Date().toISOString();
   const removed = store.db.transaction(() => {
-    const result = store.db.prepare("DELETE FROM messages WHERE thread_id=? AND import_batch_id=?").run(store.threadId, id);
-    store.db.prepare("UPDATE binding_import_batches SET status='reverted',reverted_at=? WHERE id=? AND memory_id=?")
-      .run(revertedAt, id, store.threadId);
+    const result = store.db.prepare("DELETE FROM messages WHERE thread_id=? AND binding_id=? AND import_batch_id=?").run(store.threadId, preview.bindingId, id);
+    if (result.changes !== preview.messageCount) throw new Error('WINDOW_BATCH');
+    const updated = store.db.prepare("UPDATE binding_import_batches SET status='reverted',reverted_at=? WHERE id=? AND memory_id=? AND binding_id=? AND status='applied'")
+      .run(revertedAt, id, store.threadId, preview.bindingId);
+    if (updated.changes !== 1) throw new Error('WINDOW_BATCH');
     return result.changes;
   })();
   return { changed: removed > 0, batchId: id, removed, revertedAt };
@@ -265,6 +298,8 @@ module.exports = {
   getBinding,
   setBindingEnabled,
   previewBindingImport,
+  planBindingHistory,
+  applyLoadedBindingImport,
   applyBindingImport,
   previewRevertImport,
   revertBindingImport,

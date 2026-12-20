@@ -10,7 +10,7 @@ const { addBinding: registerBinding } = require("./memory-bindings");
 const { writeJson } = require("./memory-setup");
 const { saveConfig } = require("./thread-setup");
 const { rebalanceWatcherBindings } = require("./watcher-bindings");
-const { associateRebuildStateWithBinding, unscopedRebuildState } = require("./rebuild-log");
+const { associateRebuildStateWithBinding } = require("./rebuild-log");
 const { resolveAutomaticActions } = require("./automatic-mining-policy");
 
 const PROVIDERS = new Set(["claude", "codex", "dsh"]);
@@ -87,7 +87,7 @@ function planBindingAdd(memoryId, input) {
   return { dryRun: true, action: existing ? "existing" : "create", binding: existing || binding, revision: config.revision, stoppedBindingIds: capacity.stoppedBindingIds };
 }
 
-function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
+function applyBindingAdd(memoryId, input) {
   const { context, file } = bindingFile(memoryId);
   const plan = planBindingAdd(memoryId, input);
   const config = readBindingConfig(memoryId);
@@ -139,7 +139,7 @@ function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
         };
         saveConfig(registry);
       }
-      if (autoEnableWatcher && !preserveWatcher) {
+      if (autoEnableWatcher) {
         const watcher = JSON.parse(originalWatcher);
         writeJson(watcherFile, {
           ...watcher,
@@ -162,37 +162,6 @@ function applyBindingAdd(memoryId, input, { preserveWatcher = false } = {}) {
   const createdBinding = next.bindings.find(item => item.id === binding.id);
   if (next.primaryBindingId === binding.id) associateRebuildStateWithBinding(memoryId, binding.id);
   return { applied: true, changed: true, binding: createdBinding, config: next, stoppedBindingIds: capacity.stoppedBindingIds, automationEnabled: autoEnableWatcher };
-}
-
-function legacyBindingInput(memoryId) {
-  const context = getMemoryContext(memoryId);
-  const config = readBindingConfig(memoryId);
-  if (config.bindings.length || !context.legacyKey) return null;
-  const legacy = loadConfig()[context.legacyKey] || {};
-  const provider = legacy.runtime === "codex" ? "codex" : "claude";
-  const externalThreadId = String(legacy.externalThreadId || context.legacyKey || "").trim();
-  const sessionRoot = String(legacy.sessionDir || "").trim();
-  if (!externalThreadId || !sessionRoot) return null;
-  return { provider, externalThreadId, sessionRoot, mode: "primary", enabled: true };
-}
-
-function migrateLegacyBinding(memoryId, { apply = false } = {}) {
-  const config = readBindingConfig(memoryId);
-  if (config.bindings.length) {
-    const primary = config.bindings.find(item => item.id === config.primaryBindingId);
-    const unscoped = primary ? unscopedRebuildState(memoryId) : { contextUsage: false, lastCompleted: false };
-    if (!primary || (!unscoped.contextUsage && !unscoped.lastCompleted)) {
-      return { memoryId, changed: false, reason: "bindings-exist", config };
-    }
-    if (!apply) return { dryRun: true, memoryId, changed: true, action: "associate-rebuild-state", bindingId: primary.id, unscoped };
-    const state = associateRebuildStateWithBinding(memoryId, primary.id);
-    return { applied: true, memoryId, changed: true, action: "associate-rebuild-state", bindingId: primary.id, unscoped, state };
-  }
-  const input = legacyBindingInput(memoryId);
-  if (!input) return { memoryId, changed: false, reason: "legacy-binding-not-found", config };
-  if (!apply) return planBindingAdd(memoryId, input);
-  const result = applyBindingAdd(memoryId, input, { preserveWatcher: true });
-  return result;
 }
 
 function planBindingSuccessorDiscovery(memoryId) {
@@ -518,5 +487,5 @@ module.exports = {
   getConfiguredBinding, resolveBindingByExternalSession, resolveBindingSource, resolvePrimaryBinding, planBindingSwitch, applyBindingSwitch,
   planBindingPrimary, applyBindingPrimary,
   planBindingState, applyBindingState,
-  migrateLegacyBinding, planBindingSuccessorDiscovery, applyBindingSuccessorDiscovery,
+  planBindingSuccessorDiscovery, applyBindingSuccessorDiscovery,
 };

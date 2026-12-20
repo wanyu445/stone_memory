@@ -156,8 +156,9 @@ function loadInjectableFeelings() {
   for (const r of daysRaw) {
     const content = (r.content || "").trim();
     if (!content) continue;
-    const time = parseFeelingTime(content);
-    if (!time?.date) continue;
+    const parsed = parseFeelingTime(content);
+    const time = { ...parsed, date:r.sourceDate || parsed?.date };
+    if (!time.date) continue;
     feelings.push({ id: r.id, content, importance: Number(r.importance) || 0, date: time.date, hour: time.hour, minute: time.minute, utcTime: feelingToUtc(time), retainOriginal: false });
   }
   return feelings;
@@ -390,34 +391,14 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
   console.log(`[rebuild] Summary selection: ${preWindow.length} candidates → ${selectedPreWindow.length} selected (latest=${summaryFilter.summaryLimit || "all"}, minImportance=${summaryFilter.minImportance || 0}, protected=${selection.protectedCount}, overflow=${selection.overflow})`);
 
   const retainContext = loadRetainResolutionContext(path.join(THREAD_BASE, "memory"), currentThreadId);
-  const { retainFeelings, retainIds, fragmentWindows } = buildFragmentWindows(
+  const { retainFeelings, retainIds, fragmentWindows, retainedByDate, missingIds } = buildFragmentWindows(
     selectedPreWindow, retainContext.feelings, retainContext.messages, retainMap,
   );
 
-  // 从 archive 加载碎片消息
-  const fragmentArchive = {}; // date → [{timestamp, type, text}]
-  const fragmentDates = new Set();
+  if (missingIds.size) throw Error(`有 ${missingIds.size} 个原文锚点缺少所选消息，请先核对`);
+  const fragmentArchive = Object.fromEntries(retainedByDate);
+  const fragmentDates = new Set(retainedByDate.keys());
 
-  for (const fw of fragmentWindows) {
-    const date = fw.feeling.date;
-    if (!date) continue;
-    const entries = [];
-    for (const obj of retainContext.messages) {
-      try {
-        if (obj.timestamp) {
-          const t = new Date(obj.timestamp).getTime(), s = new Date(fw.startUtc).getTime(), e = new Date(fw.endUtc).getTime();
-          if (t >= s && t < e) entries.push({ timestamp: obj.timestamp, type: obj.type, text: obj.text || "" });
-        }
-      } catch {}
-    }
-    if (entries.length > 0) {
-      if (!fragmentArchive[date]) fragmentArchive[date] = [];
-      fragmentArchive[date].push(...entries);
-      fragmentDates.add(date);
-    }
-  }
-
-  // pre-window feelings: retainOriginal 的不放记忆块, 其余放记忆块
   const memoryFeelings = selectedPreWindow.filter((f) => !retainIds.has(f.id));
   console.log(`[rebuild]   ${retainFeelings.length} retainOriginal (from retain-config.json) → ${fragmentWindows.length} fragments, ${fragmentDates.size} dates`);
 
@@ -477,7 +458,7 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
   let retainedMessages = 0;
 
   // 只按本次摘要筛选结果构造历史记忆块。
-  const allPreDates = new Set();
+  const allPreDates = new Set(fragmentDates);
   for (const f of selectedPreWindow) allPreDates.add(f.date);
   const sortedPreDates = [...allPreDates].sort();
 
@@ -508,7 +489,7 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
       pendingMemory.push(...dayNonRetain);
     } else {
       // 无片段 → 累积 feelings 到记忆块
-      const dayFeelings = selectedPreWindow.filter((f) => f.date === date);
+      const dayFeelings = selectedPreWindow.filter((f) => f.date === date && !retainIds.has(f.id));
       pendingMemory.push(...dayFeelings);
     }
   }

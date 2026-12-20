@@ -35,25 +35,9 @@ function buildDshMemoryPlan(memoryId, { cutoffDate, summaryLimit = 0, minImporta
   const selection = selectRebuildFeelings(preWindow, { summaryLimit, minImportance, protectedIds });
   const retainContext = loadRetainResolutionContext(memoryDir, memoryId);
   const messages = retainContext.messages;
-  const { retainFeelings, retainIds, fragmentWindows } = buildFragmentWindows(
+  const { retainFeelings, retainIds, retainedByDate, restoredAnchorIds } = buildFragmentWindows(
     selection.selected, retainContext.feelings, messages, retainMap,
   );
-  const retainedByDate = new Map();
-  const restoredAnchorIds = new Set();
-  const seenMessages = new Set();
-  for (const window of fragmentWindows) {
-    const rows = messages.filter(message => message.timestamp >= window.startUtc && message.timestamp < window.endUtc);
-    if (rows.length) restoredAnchorIds.add(window.feeling.id);
-    for (const row of rows) {
-      const key = messageKey(row);
-      if (seenMessages.has(key)) continue;
-      seenMessages.add(key);
-      const date = window.feeling.date;
-      if (!retainedByDate.has(date)) retainedByDate.set(date, []);
-      retainedByDate.get(date).push(row);
-    }
-  }
-  for (const rows of retainedByDate.values()) rows.sort((left, right) => left.timestamp.localeCompare(right.timestamp));
   const injectable = selection.selected.filter(feeling => !retainIds.has(feeling.id));
   const rules = listRules(memoryId).filter(rule => rule.injected && rule.content.trim());
   const sections = [];
@@ -61,7 +45,7 @@ function buildDshMemoryPlan(memoryId, { cutoffDate, summaryLimit = 0, minImporta
 
   // Same selection as Claude/Codex: an anchored feeling is excluded from the
   // summary stream and replaced by its original archive messages at that date.
-  const dates = [...new Set(selection.selected.map(feeling => feeling.date).filter(Boolean))].sort();
+  const dates = [...new Set([...retainedByDate.keys(),...selection.selected.map(feeling => feeling.date).filter(Boolean)])].sort();
   let pendingFeelings = [];
   const flushFeelings = () => {
     if (!pendingFeelings.length) return;

@@ -2,7 +2,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { CONFIG_PATH } = require("../config");
+const { CONFIG_PATH, getMemoryContext, getMemoryRuntimeConfig } = require("../config");
+const { assertNoSymlinkInPath } = require('../security/local-data-permissions');
 const { getScenario, scenarioId, packageFile, TASKS } = require("./scenario-registry");
 
 function renderPrompt(template, config = {}) {
@@ -26,6 +27,13 @@ function promptOverridePath(memoryDir, id, task) {
   return path.join(memoryDir, "prompt-overrides", id, `${task}.md`);
 }
 
+function checkOverride(file,dir) {
+  const stone=path.dirname(CONFIG_PATH);
+  // 显式提供的外部工作目录用于隔离解析；正式目录必须从 HOME 开始检查。
+  const internal=path.resolve(dir).startsWith(stone+path.sep);
+  assertNoSymlinkInPath(file,internal?{}:{trustedRoot:path.dirname(path.resolve(dir))});
+}
+
 function resolveMiningPrompts(config = {}, { memoryDir, overridesDir = path.join(path.dirname(CONFIG_PATH), "prompt-overrides"), defaultsOnly = false, registryRoot } = {}) {
   const scenario = getScenario(scenarioId(config), registryRoot);
   const tasks = {};
@@ -33,10 +41,12 @@ function resolveMiningPrompts(config = {}, { memoryDir, overridesDir = path.join
     let file = packageFile(scenario.directory, scenario.prompts[task]);
     let source = "scenario";
     const legacy = scenario.legacyOverrides?.[task];
+    if (!defaultsOnly && legacy) checkOverride(path.join(overridesDir, legacy),overridesDir);
     if (!defaultsOnly && legacy && fs.existsSync(path.join(overridesDir, legacy))) {
       file = path.join(overridesDir, legacy); source = "legacy-global";
     }
     const local = memoryDir && promptOverridePath(memoryDir, scenario.id, task);
+    if (!defaultsOnly && local) checkOverride(local,memoryDir);
     if (!defaultsOnly && local && fs.existsSync(local)) { file = local; source = "memory"; }
     const template = fs.readFileSync(file, "utf8");
     const text = renderPrompt(template, config);
@@ -59,4 +69,17 @@ function buildFeaturePrompt(userName, scenario) {
   return resolveMiningPrompts({ userName, scenario }, { defaultsOnly: true }).tasks.features.text;
 }
 
-module.exports = { renderPrompt, promptOverridePath, resolveMiningPrompts, buildFeelingPrompt, buildFeaturePrompt };
+// 不传 memoryDir 时复用正式解析器，但跳过本库覆盖；与内置默认值不同。
+function templateSnapshot(memoryId, task, entry = getMemoryRuntimeConfig(memoryId), memoryDir = path.join(getMemoryContext(memoryId).root, 'memory')) {
+  if (!Object.hasOwn(TASKS,task)) throw Error('未知任务');
+  const plan = resolveMiningPrompts(entry,{memoryDir});
+  const live = plan.tasks[task];
+  const fallback = resolveMiningPrompts(entry).tasks[task];
+  const base = resolveMiningPrompts(entry,{defaultsOnly:true}).tasks[task];
+  const value = {memoryId,task,text:live.template,source:live.source,defaultText:base.template,
+    fallbackText:fallback.template,fallbackSource:fallback.source};
+  const version = crypto.createHash('sha256').update(JSON.stringify([value,plan.scenario,plan.version,
+    live.contractVersion,live.hash,fallback.hash,base.hash])).digest('hex');
+  return {...value,version};
+}
+module.exports = { renderPrompt, promptOverridePath, resolveMiningPrompts, buildFeelingPrompt, buildFeaturePrompt, templateSnapshot };

@@ -303,7 +303,7 @@ function setLayoutUpgradeStage(job, stage, step, total, detail = "") {
 
 async function executeLayoutUpgrade(job, before, payload) {
   const memoryId = job.memoryId;
-  let bindingCreated = false, bindingWarning = null, syncedBindings = 0;
+  let bindingWarning = null, syncedBindings = 0;
   let watcherStateRestored = false;
   const restoreWatcherState = async () => {
     await runStmemAsync(["watcher", "set", "--memory", memoryId,
@@ -332,20 +332,7 @@ async function executeLayoutUpgrade(job, before, payload) {
     setLayoutUpgradeStage(job, "复制并校验历史数据", 3, 6, "文件较多或体积较大时，这一步可能需要一些时间；进度条会保持在当前阶段，不会预估虚假的百分比。");
     await runStmemBatchAsync(["memory", "migrate-layout", "--memory", memoryId, "--apply"], payload);
 
-    setLayoutUpgradeStage(job, "恢复对话窗口绑定", 4, 6);
-    try {
-      const bindingPlan = await runStmemAsync(["binding", "migrate-legacy", "--memory", memoryId]);
-      const plan = parseStmemJson(bindingPlan);
-      if (plan.changed) {
-        await runStmemAsync(["binding", "migrate-legacy", "--memory", memoryId, "--apply"]);
-        await runStmemAsync(["binding", "discover-successors", "--memory", memoryId, "--apply"]);
-        bindingCreated = true;
-      }
-    } catch (error) {
-      bindingWarning = "旧窗口暂未能自动恢复；请在升级后打开“接入”检查并绑定窗口。";
-      job.detail = bindingWarning;
-    }
-
+    setLayoutUpgradeStage(job, "检查现有窗口绑定", 4, 6, "目录升级不自动绑定旧窗口。");
     let bindingConfig = { bindings: [] };
     try { bindingConfig = parseStmemJson(await runStmemAsync(["binding", "list", "--memory", memoryId])); }
     catch (error) { bindingWarning ||= "无法读取接入状态；请升级后在“接入”中检查。"; }
@@ -360,10 +347,11 @@ async function executeLayoutUpgrade(job, before, payload) {
     setLayoutUpgradeStage(job, "恢复原有自动化设置", 6, 6);
     await restoreWatcherState();
     const finalLibrary = listLibraries().find(item => item.memoryId === memoryId);
+    if (!finalLibrary?.bound) bindingWarning ||= "目录升级已完成，请在“接入”中手动绑定对话窗口。";
     job.status = bindingWarning ? "completed_with_attention" : "completed";
     job.result = {
-      changed: true, library: finalLibrary, bindingCreated, bindingRequired: !finalLibrary?.bound,
-      bindingWarning, syncedBindings, backgroundRecovery: !finalLibrary?.bound,
+      changed: true, library: finalLibrary, bindingCreated: false, bindingRequired: !finalLibrary?.bound,
+      bindingWarning, syncedBindings, backgroundRecovery: false,
     };
     job.stage = bindingWarning ? "数据迁移完成，接入需要检查" : "升级完成";
     job.step = job.total;
@@ -1121,10 +1109,21 @@ function readableRebuildPreview(threadId, request, stats) {
 }
 
 async function handleApi(req, res, url, { isRemote = false } = {}) {
+  const automation = url.pathname.match(/^\/api\/(?:libraries\/([^/]+)\/)?automation$/);
+  if (automation) return require('./routes/automation')(req, res, automation[1], { json, readJson, runStmemAsync });
+  const windowRoute = url.pathname.match(/^\/api\/libraries\/([^/]+)\/windows(?:\/(plan|apply))?$/);
+  if (windowRoute) return require('./routes/windows')(req, res, decodeURIComponent(windowRoute[1]), windowRoute[2], { json, readJson, runStmemAsync });
   if (req.method === "GET" && url.pathname === "/api/web-security") return json(res, 200, webSecurityStatus());
   if (req.method === "GET" && url.pathname === "/api/web-access") return json(res, 200, webAccessOverview());
+  const profiles = url.pathname.match(/^\/api\/profiles(?:\/(models|test|set|delete|assign))?$/);
+  if (profiles) return require('./routes/profiles')(req, res, profiles[1], { json, readJson, runStmemAsync });
   if (req.method === "POST" && url.pathname === "/api/web-security/token") {
     return json(res, 200, JSON.parse(runStmem(["web", "auth", "rotate", "--json"])));
+  }
+  const readerMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/reader$/u);
+  if (req.method === "GET" && readerMatch) {
+    const context = getMemoryContext(decodeURIComponent(readerMatch[1]));
+    return json(res, 200, require('./routes/reader')(context, url.searchParams));
   }
   const memoryExportMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/export$/u);
   if (req.method === "GET" && memoryExportMatch) {
@@ -1167,36 +1166,24 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
   const bindingsMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/bindings$/);
   if (bindingsMatch) {
     const threadId = decodeURIComponent(bindingsMatch[1]);
-    const settings = publicThreadSettings(threadId);
     if (req.method === "GET") {
-      let status;
-      try {
-        status = JSON.parse(runStmem(["binding", "list", "--memory", threadId]));
-        const migrationPlan = JSON.parse(runStmem(["binding", "migrate-legacy", "--memory", threadId]));
-        if (migrationPlan.changed) {
-          const migrated = JSON.parse(runStmem(["binding", "migrate-legacy", "--memory", threadId, "--apply"]));
-          if (migrated.changed !== false) status = JSON.parse(runStmem(["binding", "list", "--memory", threadId]));
-        }
-      } catch {
-        try { status = JSON.parse(runStmem(["binding", "list", "--thread", threadId])); }
-        catch { status = { memoryId: settings.memoryId, primaryBindingId: null, bindings: [] }; }
+      // 兼容列表仅读配置，不能因读取失败而初始化旧 SQLite 或自动接入窗口。
+      const context = getMemoryContext(threadId);
+      const { memoryId } = context;
+      if (context.layout !== "memory-v1") {
+        const externalThreadId = context.config.externalThreadId || context.legacyKey;
+        const id = externalThreadId ? `legacy-config:${externalThreadId}` : null;
+        const bindings = id ? [{ id, provider: context.config.runtime || "claude", externalThreadId,
+          enabled: true, mode: "primary", source: "legacy-config", readOnly: true }] : [];
+        return json(res, 200, { memoryId, primaryBindingId: id, bindings, readOnly: true });
       }
-      const bindings = Array.isArray(status.bindings) ? status.bindings : [];
-      if (settings.layout !== "memory-v1" && settings.externalThreadId && !bindings.some(binding => binding.externalThreadId === settings.externalThreadId)) {
-        const legacyId = `legacy-config:${settings.externalThreadId}`;
-        bindings.unshift({
-          id: legacyId,
-          provider: settings.runtime,
-          externalThreadId: settings.externalThreadId,
-          enabled: true,
-          mode: "primary",
-          source: "legacy-config",
-          readOnly: true,
-        });
-        if (!status.primaryBindingId) status.primaryBindingId = legacyId;
-      }
-      return json(res, 200, { ...status, memoryId: status.memoryId || settings.memoryId, bindings });
+      if (!Array.isArray(context.bindingConfig?.bindings)) throw new Error("窗口配置格式错误");
+      const status = readBindingConfig(memoryId);
+      const bindings = isRemote ? status.bindings.map(({ id, provider, externalThreadId, enabled, mode }) =>
+        ({ id, provider, externalThreadId, enabled, mode })) : status.bindings;
+      return json(res, 200, { ...status, memoryId, bindings });
     }
+    publicThreadSettings(threadId);
     if (req.method === "POST") {
       const body = await readJson(req);
       if (isRemote && (body.threadFile || body.sessionRoot || body.sessionDir || body.source)) {
@@ -1727,6 +1714,34 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
      }
   }
 
+  // 正式删库独立于旧线程接口。预览与确认都交给同一 CLI，不能回退到 delete --thread。
+  const deletion = url.pathname.match(/^\/api\/memories\/([^/]+)(\/delete-preview)?$/);
+  if (deletion && req.method === (deletion[2] ? "GET" : "DELETE")) {
+    const memoryId = decodeURIComponent(deletion[1]);
+    if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(memoryId)) return error(res, 422, "记忆体编号无效");
+    const input = deletion[2] ? null : await readJson(req);
+    const busy = activeLayoutUpgradeJobs.has(memoryId) || [miningJobs, dreamJobs, reviewJobs, scratchJobs].some(jobs =>
+      Array.from(jobs.values()).some(job => (job.threadId || job.memoryId) === memoryId && ["running", "queued", "stopping"].includes(job.status)));
+    if (busy) return json(res, deletion[2] ? 200 : 409, { memoryId, allowed: false, reason: "该记忆体仍有任务在运行，请等任务结束后重试。" });
+    const args = ["memory", "delete", "--memory", memoryId];
+    if (deletion[2]) {
+      const { label, allowed, reason, token, recoverable, impact } = JSON.parse(runStmem([...args, "--preview"]));
+      return json(res, 200, { memoryId, label, allowed, reason, token, recoverable, impact });
+    }
+    if (typeof input?.token !== "string" || !input.token || typeof input.confirmation !== "string" || !input.confirmation) {
+      return error(res, 422, "请先预览删除影响并输入完整名称");
+    }
+    try {
+      const result = runStmemBatch([...args, "--apply"], { token: input.token, confirmation: input.confirmation });
+      return json(res, 200, { memoryId: result.memoryId, applied: result.applied, recoverable: result.recoverable });
+    } catch (cause) {
+      if (/^error: (?:不允许删除|确认库名与当前记忆体不一致|删除令牌无效)/.test(cause.message)) {
+        return error(res, 409, "删除条件已变化，请重新预览");
+      }
+      return error(res, 500, "无法确认删除结果，请先核对清单及备份");
+    }
+  }
+
   const libraryMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)$/);
   if (req.method === "DELETE" && libraryMatch) {
     const threadId = decodeURIComponent(libraryMatch[1]);
@@ -1820,6 +1835,9 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
     }
   }
 
+  const templatesMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/mining\/templates\/([^/]+)$/);
+  if (templatesMatch) return require("./routes/templates").handleTemplates(req,res,templatesMatch);
+
   const promptsMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/mining\/prompts$/);
   if (promptsMatch) {
     const memoryId = decodeURIComponent(promptsMatch[1]);
@@ -1843,11 +1861,13 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
     if (req.method === "PUT") return json(res, 403, { error: "挖掘提示词编辑功能暂时关闭" });
   }
 
-  const memorySectionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/(rules|feelings|features)$/);
+  if (/^\/api\/libraries\/[^/]+\/rules(?:\/|$)/.test(url.pathname)) {
+    return require("./routes/rules").handleRules(req,res,url);
+  }
+  const memorySectionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/(feelings|features)$/);
   if (memorySectionMatch) {
     const threadId = decodeURIComponent(memorySectionMatch[1]), section = memorySectionMatch[2];
     publicThreadSettings(threadId);
-    if (req.method === "GET" && section === "rules") return json(res, 200, { rows: listRules(threadId) });
     if (req.method === "GET" && ["feelings", "features"].includes(section)) {
       const store = new MemoryStore({ memoryDir: path.join(getThreadDir(threadId), "memory"), threadId });
       try {
@@ -1868,13 +1888,6 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
         }
         return json(res, 200, { rows: paginate(rows, url.searchParams.get("page")), categories: section === "features" ? [...new Set(store.listFeatures().map(row => row.category))].sort() : [] });
       } finally { store.close(); }
-    }
-    if (section === "rules" && ["POST", "PUT"].includes(req.method)) {
-      const name = safeFileName(req.headers["x-file-name"] || "rule.md");
-      const sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rule-")), source = path.join(sourceDir, name);
-      fs.writeFileSync(source, await readBody(req));
-      try { runStmem(["rules", req.method === "POST" ? "import" : "update", "--thread", threadId, "--name", name, "--source", source]); return json(res, 200, { success: true }); }
-      finally { fs.rmSync(sourceDir, { recursive: true, force: true }); }
     }
   }
 
@@ -1946,14 +1959,19 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
     }
   }
 
-  const feelingActionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/feelings\/(update|batch-update|anchor)$/);
+  const feelingActionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/feelings\/(update|batch-update|anchor|revise|pin)$/);
   if (req.method === "POST" && feelingActionMatch) {
     const threadId=decodeURIComponent(feelingActionMatch[1]);
-    publicThreadSettings(threadId);
+    const revise = ["revise","pin"].includes(feelingActionMatch[2]);
+    if (revise) getMemoryContext(threadId); else publicThreadSettings(threadId);
     const body=await readJson(req);
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),"stmem-memory-")), file=path.join(dir,"input.json");
-    fs.writeFileSync(file,JSON.stringify(body),{encoding:"utf8",mode:0o600});
-    try { return json(res,200,JSON.parse(runStmem(["memory",feelingActionMatch[2],"--thread",threadId,"--batch-file",file]))); }
+    try {
+      fs.writeFileSync(file,JSON.stringify(body),{encoding:"utf8",mode:0o600});
+      const args = ["memory",feelingActionMatch[2],revise ? "--memory" : "--thread",threadId,"--batch-file",file];
+      if (revise) args.push("--apply");
+      return json(res,200,JSON.parse(runStmem(args)));
+    }
     finally { fs.rmSync(dir,{recursive:true,force:true}); }
   }
 
@@ -1964,10 +1982,6 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
     return json(res,200,retainPreviewPayload(threadId,id));
   }
 
-  const ruleActionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/rules\/([^/]+)\/(enable|disable)$/);
-  if (req.method === "POST" && ruleActionMatch) { runStmem(["rules", ruleActionMatch[3], "--thread", decodeURIComponent(ruleActionMatch[1]), "--name", decodeURIComponent(ruleActionMatch[2])]); return json(res, 200, { success: true }); }
-  const ruleDeleteMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/rules\/([^/]+)$/);
-  if (req.method === "DELETE" && ruleDeleteMatch) { runStmem(["rules", "delete", "--thread", decodeURIComponent(ruleDeleteMatch[1]), "--name", decodeURIComponent(ruleDeleteMatch[2])]); return json(res, 200, { success: true }); }
 
   const rebuildMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/rebuild\/(preview|dry-run|queue|apply|check|repair)$/);
   if (rebuildMatch) {

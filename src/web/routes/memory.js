@@ -2,15 +2,14 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { publicThreadSettings } = require("../library-queries");
-const { json, readJson, safeFileName, readBody } = require("../http-io");
+const { json, readJson } = require("../http-io");
 const { runStmem } = require("../cli-client");
-const { listRules } = require("../../services/rule-store");
 const { MemoryStore } = require("../../storage/memory-store");
 const { getThreadDir } = require("../../config");
 const { paginate } = require("../view-models");
 const { NOT_HANDLED } = require("../route-result");
 const {
-  loadRetainConfig, loadRetainResolutionContext, resolveRetainWindow,
+  loadRetainConfig, loadRetainResolutionContext, resolveRetainWindow, inRetainWindow,
 } = require("../../services/thread-rebuilder");
 
 function memoryExportPayload(store, settings) {
@@ -46,10 +45,8 @@ function retainPreviewPayload(threadId, id) {
   if(!feeling)throw new Error("摘要不存在");
   const config=loadRetainConfig(path.join(memoryDir,"retain-config.json"));
   const window=resolveRetainWindow(feeling,context.feelings,context.messages,config.retain||{});
-  const startMs=window?new Date(window.startUtc).getTime():NaN,endMs=window?new Date(window.endUtc).getTime():NaN;
   const rows=context.messages.map(row=>{
-    const time=new Date(row.timestamp).getTime();
-    const selected=Number.isFinite(time)&&Number.isFinite(startMs)&&Number.isFinite(endMs)&&time>=startMs&&time<endMs;
+    const selected=inRetainWindow(window,row);
     return {...row,selected};
   }).filter(row=>row.sourceDate===feeling.date||row.selected);
   return {
@@ -69,6 +66,9 @@ async function handleMemory(req, res, url) {
     return;
   }
 
+  const templatesMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/mining\/templates\/([^/]+)$/);
+  if (templatesMatch) return require("./templates").handleTemplates(req,res,templatesMatch);
+
   const promptsMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/mining\/prompts$/);
   if (promptsMatch) {
     const memoryId = decodeURIComponent(promptsMatch[1]);
@@ -79,11 +79,13 @@ async function handleMemory(req, res, url) {
     }
   }
 
-  const memorySectionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/(rules|feelings|features)$/);
+  if (/^\/api\/libraries\/[^/]+\/rules(?:\/|$)/.test(url.pathname)) {
+    return require("./rules").handleRules(req,res,url);
+  }
+  const memorySectionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/(feelings|features)$/);
   if (memorySectionMatch) {
     const threadId = decodeURIComponent(memorySectionMatch[1]), section = memorySectionMatch[2];
     publicThreadSettings(threadId);
-    if (req.method === "GET" && section === "rules") return json(res, 200, { rows: listRules(threadId) });
     if (req.method === "GET" && ["feelings", "features"].includes(section)) {
       const store = new MemoryStore({ memoryDir: path.join(getThreadDir(threadId), "memory"), threadId });
       try {
@@ -104,13 +106,6 @@ async function handleMemory(req, res, url) {
         }
         return json(res, 200, { rows: paginate(rows, url.searchParams.get("page")), categories: section === "features" ? [...new Set(store.listFeatures().map(row => row.category))].sort() : [] });
       } finally { store.close(); }
-    }
-    if (section === "rules" && ["POST", "PUT"].includes(req.method)) {
-      const name = safeFileName(req.headers["x-file-name"] || "rule.md");
-      const sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rule-")), source = path.join(sourceDir, name);
-      fs.writeFileSync(source, await readBody(req));
-      try { runStmem(["rules", req.method === "POST" ? "import" : "update", "--thread", threadId, "--name", name, "--source", source]); return json(res, 200, { success: true }); }
-      finally { fs.rmSync(sourceDir, { recursive: true, force: true }); }
     }
   }
   return NOT_HANDLED;
@@ -135,10 +130,6 @@ async function handleMemoryActions(req, res, url) {
     return json(res,200,retainPreviewPayload(threadId,id));
   }
 
-  const ruleActionMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/rules\/([^/]+)\/(enable|disable)$/);
-  if (req.method === "POST" && ruleActionMatch) { runStmem(["rules", ruleActionMatch[3], "--thread", decodeURIComponent(ruleActionMatch[1]), "--name", decodeURIComponent(ruleActionMatch[2])]); return json(res, 200, { success: true }); }
-  const ruleDeleteMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/rules\/([^/]+)$/);
-  if (req.method === "DELETE" && ruleDeleteMatch) { runStmem(["rules", "delete", "--thread", decodeURIComponent(ruleDeleteMatch[1]), "--name", decodeURIComponent(ruleDeleteMatch[2])]); return json(res, 200, { success: true }); }
   return NOT_HANDLED;
 }
 

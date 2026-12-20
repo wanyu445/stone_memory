@@ -16,7 +16,7 @@ const {
 } = require("../src/services/memory-bindings");
 const {
   readBindingConfig, planBindingAdd, applyBindingAdd, planBindingSwitch, applyBindingSwitch,
-  planBindingPrimary, applyBindingPrimary, planBindingState, applyBindingState, migrateLegacyBinding,
+  planBindingPrimary, applyBindingPrimary, planBindingState, applyBindingState,
   planBindingSuccessorDiscovery, applyBindingSuccessorDiscovery, resolveBindingByExternalSession,
 } = require("../src/services/memory-binding-config");
 
@@ -62,7 +62,7 @@ function usage() {
   stmem binding switch --memory <记忆体ID> --binding <id> [--confirmed-plan <token> --apply]
   stmem binding primary --memory <记忆体ID> --binding <id> [--apply]
   stmem binding enable|disable|remove --memory <记忆体ID> --binding <id> [--apply]
-  stmem binding migrate-legacy --memory <记忆体ID> [--apply]
+  stmem binding windows --memory <记忆体ID> [--batch-file <json>] [--apply]
   stmem binding discover-successors --memory <记忆体ID> [--apply]
   stmem binding list --thread <记忆体ID>
   stmem binding add --thread <记忆体ID> --provider codex --external-thread <id> --thread-file <jsonl>
@@ -88,6 +88,31 @@ function runBindingCommand(argv = process.argv.slice(3)) {
     console.log(usage());
     return;
   }
+  if (options.action === "windows") {
+    const memoryId = requireValue(options.memoryId, "--memory <id>");
+    if (Object.keys(options).some(key => !["action", "memoryId", "batchFile", "apply", "json"].includes(key))) {
+      throw new Error("窗口操作只接受 --memory、--batch-file 和 --apply");
+    }
+    if (options.apply && !options.batchFile) throw new Error("--apply 需要窗口操作批次文件");
+    let input = null;
+    if (options.batchFile) {
+      const fs = require("node:fs");
+      const stat = fs.lstatSync(options.batchFile);
+      if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077))) throw new Error("请提供权限 0600 的普通批次文件");
+      try { input = JSON.parse(fs.readFileSync(options.batchFile, "utf8")); }
+      catch { throw new Error("窗口操作批次读取失败或 JSON 无效"); }
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("窗口操作批次必须是 JSON 对象");
+    }
+    let output;
+    try { output = require("../src/services/window-actions").execute(memoryId, input, options.apply); }
+    catch (error) {
+      // bin/stmem 仅转发 message，保留业务错误码供 HTTP 层识别。
+      if (/^[A-Z][A-Z0-9_]+$/.test(error.code)) throw Object.assign(new Error(error.code), { code: error.code });
+      throw error;
+    }
+    console.log(JSON.stringify(output));
+    return output;
+  }
   if (options.action === "resolve") {
     const output = resolveBindingByExternalSession(
       requireValue(options.provider, "--provider <provider>"),
@@ -105,7 +130,6 @@ function runBindingCommand(argv = process.argv.slice(3)) {
   if (options.memoryId) {
     let output;
     if (options.action === "list") output = { memoryId: options.memoryId, ...readBindingConfig(options.memoryId) };
-    else if (options.action === "migrate-legacy") output = migrateLegacyBinding(options.memoryId, { apply: options.apply });
     else if (options.action === "discover-successors") output = options.apply
       ? applyBindingSuccessorDiscovery(options.memoryId)
       : planBindingSuccessorDiscovery(options.memoryId);
@@ -149,12 +173,15 @@ function runBindingCommand(argv = process.argv.slice(3)) {
           output = options.apply ? revertBindingImport(store, id) : previewRevertImport(store, id);
         }
       } finally { store.close(); }
-    } else throw new Error("新记忆体 Binding 支持 list|resolve|add|primary|switch|enable|disable|remove|migrate-legacy|discover-successors|import|batches|revert");
+    } else throw new Error("新记忆体 Binding 支持 list|resolve|add|primary|switch|enable|disable|remove|windows|discover-successors|import|batches|revert");
     console.log(JSON.stringify(output, null, 2));
     return output;
   }
   const threadId = options.threadId;
   if (!threadId) throw new Error("未指定记忆体，请使用 --thread <id>");
+  if (!["list", "add", "enable", "disable", "import", "batches", "revert"].includes(options.action)) {
+    throw new Error(`未知 binding 操作：${options.action}\n${usage()}`);
+  }
   const memoryDir = path.join(getThreadDir(threadId), "memory");
   const store = new MemoryStore({ memoryDir, threadId });
   try {
@@ -184,8 +211,6 @@ function runBindingCommand(argv = process.argv.slice(3)) {
     } else if (options.action === "revert") {
       const id = requireValue(options.batchId, "--batch <batch-id>");
       output = options.apply ? revertBindingImport(store, id) : previewRevertImport(store, id);
-    } else {
-      throw new Error(`未知 binding 操作：${options.action}\n${usage()}`);
     }
     console.log(JSON.stringify(output, null, 2));
     return output;

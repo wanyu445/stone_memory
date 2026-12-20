@@ -242,28 +242,13 @@ function main() {
   const selectedPreWindow = selection.selected;
   console.log(`[codex-rebuild] Summary selection: ${preWindow.length} candidates → ${selectedPreWindow.length} selected (latest=${summaryFilter.summaryLimit || "all"}, minImportance=${summaryFilter.minImportance || 0}, protected=${selection.protectedCount}, overflow=${selection.overflow})`);
   const retainContext = loadRetainResolutionContext(memoryDir, threadId);
-  const { retainFeelings, retainIds, fragmentWindows } = buildFragmentWindows(
+  const { retainFeelings, retainIds, fragmentWindows, retainedByDate, missingIds } = buildFragmentWindows(
     selectedPreWindow, retainContext.feelings, retainContext.messages, retainMap,
   );
 
-  // 从 archive 按 UTC 窗口加载碎片消息（与 rebuild-thread.js 一致）
-  const archiveDir = path.join(getThreadDir(threadId), "memory", "archive");
-  const fragmentArchive = {}; // date → [{timestamp, type, text}]
-  const fragmentDates = new Set();
-
-  for (const fw of fragmentWindows) {
-    const date = fw.feeling.date;
-    if (!date) continue;
-    for (const obj of retainContext.messages) {
-      try {
-        if (obj.timestamp) { const t = new Date(obj.timestamp).getTime(), s = new Date(fw.startUtc).getTime(), e = new Date(fw.endUtc).getTime(); if (t >= s && t < e) {
-          if (!fragmentArchive[date]) fragmentArchive[date] = [];
-          fragmentArchive[date].push({ timestamp: obj.timestamp, type: obj.type, text: obj.text || "" });
-          fragmentDates.add(date);
-        } }
-      } catch {}
-    }
-  }
+  if (missingIds.size) throw Error(`有 ${missingIds.size} 个原文锚点缺少所选消息，请先核对`);
+  const fragmentArchive = Object.fromEntries(retainedByDate);
+  const fragmentDates = new Set(retainedByDate.keys());
 
   const memoryFeelings = selectedPreWindow.filter(f => !retainIds.has(f.id));
   console.log(`[codex-rebuild] ${retainFeelings.length} fragments → ${fragmentDates.size} archive dates, ${memoryFeelings.length} → memory`);
@@ -348,7 +333,7 @@ function main() {
   }
 
   // 交替注入: 记忆块 ↔ 片段
-  const preDates = [...new Set(selectedPreWindow.map(f => f.date))].sort();
+  const preDates = [...new Set([...fragmentDates,...selectedPreWindow.map(f => f.date)])].sort();
   let pendingMemory = [];
   let retainedMessages = 0;
   for (const date of preDates) {
@@ -382,7 +367,7 @@ function main() {
       const dayNonRetain = selectedPreWindow.filter(f => f.date === date && !retainIds.has(f.id));
       pendingMemory.push(...dayNonRetain);
     } else {
-      pendingMemory.push(...selectedPreWindow.filter(f => f.date === date));
+      pendingMemory.push(...selectedPreWindow.filter(f => f.date === date && !retainIds.has(f.id)));
     }
   }
   if (pendingMemory.length > 0) {

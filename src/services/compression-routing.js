@@ -8,6 +8,7 @@ function buildCompressionRouting({ feelings = [], relationPlan = [], secondaryCo
     const importance = Number(feeling.importance || 0);
     const base = { feelingId: feeling.id, sourceDate: feeling.source_date || feeling.sourceDate,
       importance, content: feeling.content };
+    if (feeling.source === "manual") return { ...base, route: "manual", action: "keep_daily", reason: "人工稿保护" };
     if (eventAnchors.has(feeling.id)) return { ...base, route: "anchor", action: "keep_daily", reason: "event anchor 保护" };
     if (retainAnchors.has(feeling.id)) return { ...base, route: "anchor", action: "keep_daily", reason: "原文锚点保护对应摘要" };
     if (importance > 3 && relation.has(feeling.id) && relation.get(feeling.id).takeover !== false) {

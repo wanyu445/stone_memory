@@ -497,15 +497,14 @@ test("developer experiments register through removable bootstraps instead of app
   assert.match(themeBootstrap, /dataModule = MODULE_ID|dataset\.developerModule = MODULE_ID/);
 });
 
-test("binding status adopts a legacy configured window through the formal CLI", () => {
+test("binding status only reads configuration and never opens a store or starts a job", () => {
   const server = fs.readFileSync(path.join(__dirname, "..", "src", "web", "server.js"), "utf8");
-  assert.match(server, /layout !== "memory-v1" \? legacyThreadId : null/);
-  assert.match(server, /"binding", "migrate-legacy", "--memory", threadId, "--apply"/);
-  assert.match(server, /settings\.layout !== "memory-v1" && settings\.externalThreadId/);
-  assert.match(server, /legacy-config:/);
-  assert.match(server, /settings\.externalThreadId/);
-  assert.match(server, /source:\s*"legacy-config"/);
-  assert.match(server, /readOnly:\s*true/);
+  const route = server.slice(server.indexOf("const bindingsMatch ="), server.indexOf("const bindingMatch ="));
+  const get = route.slice(0, route.indexOf('if (req.method === "POST")'));
+  assert.match(get, /readBindingConfig\(memoryId\)/);
+  assert.match(get, /source:\s*"legacy-config"/);
+  assert.match(get, /readOnly:\s*true/);
+  assert.doesNotMatch(get, /runStmem|MemoryStore|catch\b|--apply/);
 });
 
 test("legacy fork cards disappear only after their thread is absorbed as a Binding", () => {

@@ -200,6 +200,11 @@ function automaticRetainWindow(eventUtc, nextEventUtc, messages, gapMinutes = 5)
 function resolveRetainWindow(feeling, allFeelings, messages, retainMap = {}) {
   if (!feeling?.id) return null;
   const cfg = retainMap[feeling.id] || {};
+  // 精确型永不回退为时间窗口，哪怕所有消息已经被裁剪。
+  if (Object.hasOwn(cfg, 'messageIds')) {
+    if (!Array.isArray(cfg.messageIds) || !cfg.messageIds.length) throw Error('原文锚点缺少消息 ID');
+    return { feeling, messageIds:new Set(cfg.messageIds), configured:true };
+  }
   if (cfg.startUtc && cfg.endUtc) {
     return { feeling, startUtc: cfg.startUtc, endUtc: cfg.endUtc, configured: true };
   }
@@ -217,10 +222,17 @@ function resolveRetainWindow(feeling, allFeelings, messages, retainMap = {}) {
   return automatic ? { feeling, ...automatic, configured: false } : null;
 }
 
+function inRetainWindow(window, message) {
+  if (!window) return false;
+  if (window.messageIds) return window.messageIds.has(message.message_id);
+  const t = Date.parse(message.timestamp);
+  return t >= Date.parse(window.startUtc) && t < Date.parse(window.endUtc);
+}
+
 function buildFragmentWindows(preWindowFeelings, allFeelings, messages, retainMap) {
   // 标记 retainOriginal
   for (const f of preWindowFeelings) {
-    if (retainMap[f.id]) f.retainOriginal = true;
+    f.retainOriginal = f.summaryMode !== 'hidden' && Object.hasOwn(retainMap,f.id) && retainMap[f.id]?.anchor !== false;
   }
   const retainFeelings = preWindowFeelings.filter(f => f.retainOriginal);
   const retainIds = new Set(retainFeelings.map(f => f.id));
@@ -230,16 +242,24 @@ function buildFragmentWindows(preWindowFeelings, allFeelings, messages, retainMa
     if (window) fragmentWindows.push(window);
   }
 
-  // 标记消息 → 片段
-  const msgInFragment = new Set();
+  const msgInFragment = new Set(), restoredAnchorIds = new Set(), missingIds = new Set();
+  const retainedByDate = new Map();
+  const byId = new Map(messages.map((m,i)=>[m.message_id,i]));
   for (const fw of fragmentWindows) {
-    for (let mi = 0; mi < messages.length; mi++) {
-      const ts = messages[mi].timestamp;
-      if (ts && ts >= fw.startUtc && ts < fw.endUtc) msgInFragment.add(mi);
-    }
+    const indices = fw.messageIds ? [...fw.messageIds].map(id=>byId.get(id)).filter(i=>i !== undefined)
+      : messages.flatMap((m,i)=>inRetainWindow(fw,m) ? [i] : []);
+    if (fw.messageIds && indices.length !== fw.messageIds.size) missingIds.add(fw.feeling.id);
+    else if (indices.length) restoredAnchorIds.add(fw.feeling.id);
+    for (const i of indices) msgInFragment.add(i);
   }
-
-  return { retainFeelings, retainIds, fragmentWindows, msgInFragment };
+  // 一条消息可被多则经历选中，只按原始顺序输出一次；不挪到经历发生日。
+  for (const i of [...msgInFragment].sort((a,b)=>a-b)) {
+    const message = messages[i];
+    const date = message.sourceDate || message.timestamp.slice(0,10);
+    if (!retainedByDate.has(date)) retainedByDate.set(date,[]);
+    retainedByDate.get(date).push(message);
+  }
+  return { retainFeelings, retainIds, fragmentWindows, msgInFragment, retainedByDate, restoredAnchorIds, missingIds };
 }
 
 // ---- 记忆块构建 ----
@@ -306,6 +326,6 @@ module.exports = {
   parseFeelingTime, feelingToUtc,
   loadRetainConfig, loadInjectableFeelings, loadRetainResolutionContext,
   selectRebuildFeelings,
-  resolveLatestFeelingWatermark, automaticRetainWindow, resolveRetainWindow, buildFragmentWindows, buildMemoryBlocks,
+  resolveLatestFeelingWatermark, automaticRetainWindow, resolveRetainWindow, inRetainWindow, buildFragmentWindows, buildMemoryBlocks,
   computeCutoff,
 };

@@ -261,7 +261,7 @@ class MemoryMiner {
         const feelingCount = this.pendingFeelings.length;
         const featureCount = this.pendingFeatures.length;
         const completionStatus = feelingCount === 0 && featureCount === 0 ? "completed_empty" : "completed";
-        const publish = () => this.store.replaceDay(targetDate, { feelings: this.pendingFeelings, features: this.pendingFeatures, source, dayState: {
+        const publish = () => this.store.replaceDay(targetDate, { feelings: this.pendingFeelings, features: this.pendingFeatures, source, overwriteProtected, dayState: {
           status: completionStatus, messageCount: messages.length, archiveFingerprint: fingerprint,
           feelingCount, featureCount,
           chunkReport: this.chunkReport,
@@ -785,12 +785,13 @@ ${examples.length ? examples.map((row, index) => `${index + 1}. ${row.content}`)
     const temp = current.file + "." + crypto.randomUUID() + ".tmp";
     try {
       this.store.db.transaction(() => {
+        if (this._overwriteVersion(date, removeAnchors) !== expectedVersion) throw new MiningError("REMINE_STATE_CHANGED", "摘要已修改，请重新确认");
         publish();
         if (current.anchored.length) {
           fs.writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600 });
           fs.renameSync(temp, current.file);
         }
-      })();
+      }).immediate();
     } catch (error) {
       if (previous) { fs.writeFileSync(temp, previous, { mode: 0o600 }); fs.renameSync(temp, current.file); }
       throw error;

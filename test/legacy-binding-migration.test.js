@@ -11,13 +11,37 @@ process.env.HOME = home;
 const { createMemory } = require("../src/services/memory-setup");
 const { appendRebuildLog, readRebuildState, updateContextUsage } = require("../src/services/rebuild-log");
 const {
-  migrateLegacyBinding, readBindingConfig, applyBindingAdd, applyBindingPrimary,
+  readBindingConfig, applyBindingAdd, applyBindingPrimary,
   applyBindingState, resolvePrimaryBinding, planBindingSuccessorDiscovery, applyBindingSuccessorDiscovery,
 } = require("../src/services/memory-binding-config");
 
 test.after(() => {
   process.env.HOME = originalHome;
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("纯旧布局只投影配置，不创建数据库、游标或新目录", async t => {
+  const stone = path.join(home, ".stone_memory");
+  fs.mkdirSync(stone, {recursive:true});
+  const file = path.join(stone, "stmem.json");
+  const config = JSON.stringify({ "old-id": { memoryId: "stable-id", runtime: "codex", sessionDir: home } });
+  fs.writeFileSync(file, config);
+  const server = await require("../src/web/server").startWebServer({ port: 0 });
+  t.after(() => server.close());
+  const before = fs.readdirSync(stone, { recursive: true });
+  for (const id of ["old-id", "stable-id"]) {
+    const result = await fetch(`http://127.0.0.1:${server.address().port}/api/libraries/${id}/bindings`);
+    assert.equal(result.status, 200);
+    const body = await result.json();
+    assert.equal(body.memoryId, "stable-id");
+    assert.equal(body.readOnly, true);
+    assert.equal(body.bindings.length, 1);
+    assert.equal(body.bindings[0].externalThreadId, "old-id");
+    assert.equal(body.bindings[0].readOnly, true);
+    assert.equal(JSON.stringify(body).includes(home), false);
+  }
+  assert.deepEqual(fs.readdirSync(stone, { recursive: true }), before);
+  assert.equal(fs.readFileSync(file, "utf8"), config);
 });
 
 test("Codex fork successors are discovered and registered as child bindings", () => {
@@ -91,7 +115,7 @@ test("Claude fork descendants use the same leaf consolidation policy", () => {
   assert.equal(config.bindings.find(item => item.id === config.primaryBindingId).externalThreadId, childId);
 });
 
-test("legacy configured window becomes the first primary binding exactly once", () => {
+test("读取旧配置不会自动绑定；显式接入后仍可切换主窗口", async t => {
   const memory = createMemory({ label: "旧记忆" });
   const sessionRoot = path.join(home, "sessions");
   fs.mkdirSync(sessionRoot, { recursive: true });
@@ -107,17 +131,20 @@ test("legacy configured window becomes the first primary binding exactly once", 
   };
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2));
 
-  const migrated = migrateLegacyBinding(memory.memoryId, { apply: true });
-  assert.equal(migrated.changed, true);
+  const server = await require("../src/web/server").startWebServer({ port: 0 });
+  t.after(() => server.close());
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/libraries/${memory.memoryId}/bindings`;
+  const before = readBindingConfig(memory.memoryId);
+  const response = await fetch(endpoint);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).bindings, []);
+  assert.deepEqual(readBindingConfig(memory.memoryId), before);
+  applyBindingAdd(memory.memoryId, { provider: "codex", externalThreadId: "old-window", sessionRoot, mode: "primary" });
   const bindings = readBindingConfig(memory.memoryId);
   assert.equal(bindings.bindings.length, 1);
   assert.equal(bindings.primaryBindingId, bindings.bindings[0].id);
   assert.equal(bindings.bindings[0].externalThreadId, "old-window");
   assert.equal(bindings.bindings[0].enabled, true);
-
-  const repeated = migrateLegacyBinding(memory.memoryId, { apply: true });
-  assert.equal(repeated.changed, false);
-  assert.equal(repeated.reason, "bindings-exist");
 
   fs.writeFileSync(path.join(sessionRoot, "rollout-new-window.jsonl"), "{}\n");
   const second = applyBindingAdd(memory.memoryId, {
@@ -136,7 +163,7 @@ test("legacy configured window becomes the first primary binding exactly once", 
   assert.throws(() => applyBindingState(memory.memoryId, second.binding.id, "remove"), /不能删除主 Binding/);
 });
 
-test("existing primary binding migrates unscoped context and rebuild state", () => {
+test("读取已有主窗口不会改写无窗口归属的历史用量和重建状态", async t => {
   const memory = createMemory({ label: "补旧上下文 Binding" });
   const sessionRoot = path.join(home, "backfill-sessions");
   fs.mkdirSync(sessionRoot, { recursive: true });
@@ -150,21 +177,18 @@ test("existing primary binding migrates unscoped context and rebuild state", () 
   assert.equal(readRebuildState(memory.memoryId).contextUsage.bindingId, undefined);
   assert.equal(readRebuildState(memory.memoryId).lastCompleted.bindingId, undefined);
 
-  const preview = migrateLegacyBinding(memory.memoryId);
-  assert.equal(preview.action, "associate-rebuild-state");
-  assert.equal(preview.bindingId, binding.id);
-  assert.equal(preview.unscoped.contextUsage, true);
-  assert.equal(preview.unscoped.lastCompleted, true);
-  assert.equal(readRebuildState(memory.memoryId).contextUsage.bindingId, undefined);
-
-  const applied = migrateLegacyBinding(memory.memoryId, { apply: true });
-  assert.equal(applied.applied, true);
-  const state = readRebuildState(memory.memoryId);
-  assert.equal(state.contextUsage.bindingId, binding.id);
-  assert.equal(state.contextUsageByBinding[binding.id].usedTokens, 273972);
-  assert.equal(state.lastCompleted.bindingId, binding.id);
-  assert.equal(state.lastCompletedByBinding[binding.id].recentMessages, 12);
-  assert.equal(migrateLegacyBinding(memory.memoryId).changed, false);
+  const before = readRebuildState(memory.memoryId);
+  const server = await require("../src/web/server").startWebServer({ port: 0 });
+  t.after(() => server.close());
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/libraries/${memory.memoryId}/bindings`;
+  const result = await fetch(endpoint);
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).primaryBindingId, binding.id);
+  assert.deepEqual(readRebuildState(memory.memoryId), before);
+  const file = path.join(home, ".stone_memory", "memories", memory.memoryId, "bindings.json");
+  fs.writeFileSync(file, "{broken");
+  assert.equal((await fetch(endpoint)).ok, false);
+  assert.equal(fs.readFileSync(file, "utf8"), "{broken");
 });
 
 test("adding a first primary binding associates existing unscoped state", () => {

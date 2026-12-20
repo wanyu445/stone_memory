@@ -1,46 +1,37 @@
 #!/usr/bin/env node
-const fs = require("fs");
-const { loadConfig } = require("../src/config");
-const { saveConfig } = require("../src/services/thread-setup");
+"use strict";
+const fs = require("node:fs");
+const { catalog, validate, ProfileError } = require("../src/services/profile-catalog");
 
-function value(args, key) {
-  const index = args.indexOf(key);
-  return index >= 0 ? args[index + 1] : null;
+function readBatch(args, action) {
+  const i = args.indexOf("--batch-file");
+  const file = i < 0 ? null : args[i + 1];
+  if (!file) throw new ProfileError("请指定 --batch-file <json>");
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile()) throw new ProfileError("请提供普通文件");
+  const input = JSON.parse(fs.readFileSync(file, "utf8"));
+  // 兼容原有四字段 set 调用；新协议一律要求私有文件。
+  const legacy = action === "set" && input && Object.keys(input).every(k => ["id", "key", "model", "baseUrl"].includes(k));
+  if (!legacy && process.platform !== "win32" && (stat.mode & 0o077)) throw new ProfileError("请使用权限 0600 的批次文件");
+  return input;
 }
-
-function validate(input, config = loadConfig()) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("API profile 必须是 JSON 对象");
-  const unknown = Object.keys(input).filter(key => !["id", "key", "baseUrl", "model"].includes(key));
-  if (unknown.length) throw new Error(`不支持的 API profile 字段：${unknown.join("、")}`);
-  const id = String(input.id || "").trim();
-  if (!id || !/^[A-Za-z0-9._:-]+$/u.test(id)) throw new Error("API profile id 不合法");
-  const existing = config.apiKeys?.[id] || {};
-  const key = String(input.key || existing.key || "").trim();
-  const model = String(input.model || existing.model || "").trim();
-  const baseUrl = String(input.baseUrl || existing.baseUrl || "").trim();
-  if (!key) throw new Error("API profile 需要 API Key");
-  if (!model) throw new Error("API profile 需要上游实际模型名");
-  if (id !== "deepseek" && !baseUrl) throw new Error("非 DeepSeek API profile 需要 Base URL");
-  return { id, credential: { key, ...(baseUrl ? { baseUrl } : {}), model } };
-}
-
-function run(args = process.argv.slice(3)) {
-  if (args[0] !== "set") throw new Error("用法：stmem api-profile set --batch-file <json> --validate|--apply");
-  const batchFile = value(args, "--batch-file");
-  if (!batchFile) throw new Error("请指定 --batch-file <json>");
-  if (args.includes("--apply") === args.includes("--validate")) throw new Error("必须且只能选择 --validate 或 --apply");
-  const config = loadConfig();
-  const result = validate(JSON.parse(fs.readFileSync(batchFile, "utf8")), config);
-  if (args.includes("--apply")) {
-    config.apiKeys = { ...(config.apiKeys || {}), [result.id]: result.credential };
-    saveConfig(config);
+async function run(args = process.argv.slice(3)) {
+  const action = args[0];
+  if (action === "list" && args.length === 1) return catalog(action);
+  if (!["set", "assign", "delete", "models", "test"].includes(action)) throw new ProfileError("用法：stmem api-profile list|set|assign|delete|models|test");
+  const input = readBatch(args, action);
+  if (action === "models" || action === "test") {
+    try { return await require("../src/services/profile-probe").probe(action, input); }
+    catch (error) {
+      throw new ProfileError(/^PROBE_[A-Z0-9_]{1,48}$/.test(error?.code) ? error.code : "PROBE_FAILED");
+    }
   }
-  const output = { valid: true, applied: args.includes("--apply"), id: result.id, model: result.credential.model, hasKey: true };
-  console.log(JSON.stringify(output, null, 2));
-  return output;
+  const apply = args.includes("--apply");
+  if (apply === args.includes("--validate")) throw new ProfileError("必须且只能选择 --validate 或 --apply");
+  return catalog(action, input, apply);
 }
-
-try { run(); }
-catch (error) { console.error(`[api-profile] error: ${error.message}`); process.exitCode = 1; }
-
+run().then(result => console.log(JSON.stringify(result, null, 2))).catch(error => {
+  console.error(`[api-profile] error: ${error instanceof ProfileError ? error.message : "配置读取或操作失败，请检查目标及输入"}`);
+  process.exitCode = 1;
+});
 module.exports = { validate, run };

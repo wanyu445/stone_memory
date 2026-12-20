@@ -77,6 +77,21 @@ function setModule(entry, name, enabled) {
   if (LEGACY_KEYS[name]) entry[LEGACY_KEYS[name]] = enabled;
 }
 
+if (subcmd === "set" && args.includes("--auto-worker")) {
+  // 单项设置和 worker 期望必须一次原子提交；不在 set 中启动进程。
+  const [, flag, id, key, value, mode, apply] = args;
+  if (flag !== "--memory" || !key?.startsWith("--") || mode !== "--auto-worker" ||
+      !(args.length === 6 || (args.length === 7 && apply === "--apply"))) {
+    throw new Error("用法：stmem watcher set --memory ID --archive|--miner|--compression on|off --auto-worker [--apply]");
+  }
+  console.log(JSON.stringify(require("../src/services/automation").change(id, key.slice(2), parseOnOff(value,key), !!apply)));
+  return;
+}
+if (subcmd === "service" && args[1] === "ensure") {
+  if (args.length !== 3 || args[2] !== "--apply") throw new Error("用法：stmem watcher service ensure --apply");
+  console.log(JSON.stringify(require("../src/services/automation").ensureSupervisor()));
+  return;
+}
 if (subcmd === "service") {
   const action = args[1];
   if (!new Set(["install", "status", "repair", "remove"]).has(action)) {

@@ -356,7 +356,7 @@ class MemoryStore {
   applyCoarseSummaries(rows) {
     const update = this.db.prepare(`UPDATE feelings
       SET coarse_summary=?,coarse_terms=?,summary_mode='coarse',updated_at=?
-      WHERE id=? AND thread_id=?`);
+      WHERE id=? AND thread_id=? AND source<>'manual' AND summary_mode<>'hidden'`);
     return this.db.transaction(items => {
       const now = new Date().toISOString();
       let updated = 0;
@@ -373,7 +373,7 @@ class MemoryStore {
     if (!items.length) return 0;
     const update = this.db.prepare(`UPDATE feelings
       SET coarse_summary=?,coarse_terms=?,summary_mode='coarse',updated_at=?
-      WHERE id=? AND thread_id=? AND summary_mode='daily'`);
+      WHERE id=? AND thread_id=? AND summary_mode='daily' AND source<>'manual'`);
     return this.db.transaction(values => {
       const now = new Date().toISOString();
       for (const row of values) {
@@ -456,15 +456,15 @@ class MemoryStore {
     return this.db.prepare("SELECT * FROM mining_jobs WHERE id=?").get(jobId) || null;
   }
 
-  replaceDay(sourceDate, { feelings = [], features = [], source = "remine", miningJobId = null, dayState = null } = {}) {
-    return this._writeDay(sourceDate, { feelings, features, source, miningJobId, replace: true, dayState });
+  replaceDay(sourceDate, { feelings = [], features = [], source = "remine", miningJobId = null, dayState = null, overwriteProtected = false } = {}) {
+    return this._writeDay(sourceDate, { feelings, features, source, miningJobId, replace: true, dayState, overwriteProtected });
   }
 
   appendTargeted(sourceDate, { feelings = [], features = [], miningJobId = null } = {}) {
     return this._writeDay(sourceDate, { feelings, features, source: "targeted", miningJobId, replace: false });
   }
 
-  _writeDay(sourceDate, { feelings, features, source, miningJobId, replace, dayState = null }) {
+  _writeDay(sourceDate, { feelings, features, source, miningJobId, replace, dayState = null, overwriteProtected = false }) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(sourceDate)) throw new Error("sourceDate must be YYYY-MM-DD");
     if (!Array.isArray(feelings) || !Array.isArray(features)) throw new Error("feelings and features must be arrays");
     const now = new Date().toISOString();
@@ -476,6 +476,10 @@ class MemoryStore {
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
     const write = this.db.transaction(() => {
       if (replace) {
+        // 生成期间用户仍可编辑；在发布事务内再次核对，不能仅依赖生成前预检。
+        if (!overwriteProtected && this.db.prepare("SELECT 1 FROM feelings WHERE thread_id=? AND source_date=? AND (source='manual' OR summary_mode='hidden') LIMIT 1").get(this.threadId,sourceDate)) {
+          throw new Error("该日期含人工或隐藏摘要，不能直接覆盖");
+        }
         this.db.prepare("DELETE FROM feelings WHERE thread_id=? AND source_date=?").run(this.threadId, sourceDate);
         this.db.prepare("DELETE FROM features WHERE thread_id=? AND source_date=?").run(this.threadId, sourceDate);
       }

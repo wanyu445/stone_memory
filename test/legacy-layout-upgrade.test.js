@@ -70,24 +70,21 @@ test("formal CLI previews and upgrades a legacy layout without replacing its dat
   assert.equal(JSON.parse(fs.readFileSync(path.join(canonical, "watcher.json"), "utf8")).enabled, false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(stone, "stmem.json"), "utf8")).memories[legacyId].memoryId, legacyId);
 
-  const binding = run(home, ["binding", "migrate-legacy", "--memory", legacyId, "--apply"]);
-  assert.equal(binding.status, 0, binding.stderr);
   const bindings = JSON.parse(fs.readFileSync(path.join(canonical, "bindings.json"), "utf8"));
-  assert.equal(bindings.bindings[0].externalThreadId, legacyId);
-  assert.equal(bindings.bindings[0].provider, "codex");
-  const watcherAfterBinding = JSON.parse(fs.readFileSync(path.join(canonical, "watcher.json"), "utf8"));
-  assert.equal(watcherAfterBinding.enabled, false);
-  assert.equal(watcherAfterBinding.modules.archive, false);
-  assert.equal(watcherAfterBinding.modules.miner, false);
+  assert.deepEqual(bindings.bindings, []);
+  assert.equal(bindings.primaryBindingId, null);
+  const watcherAfterUpgrade = JSON.parse(fs.readFileSync(path.join(canonical, "watcher.json"), "utf8"));
+  assert.equal(watcherAfterUpgrade.enabled, false);
+  assert.equal(watcherAfterUpgrade.modules.archive, false);
+  assert.equal(watcherAfterUpgrade.modules.miner, false);
 
   const listed = spawnSync(process.execPath, ["-e", "console.log(JSON.stringify(require('./src/web/server').listLibraries()))"], {
     cwd: root, env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8",
   });
   assert.equal(listed.status, 0, listed.stderr);
   const library = JSON.parse(listed.stdout).find(item => item.memoryId === legacyId);
-  assert.equal(library.runtime, "codex");
-  assert.equal(library.externalThreadId, legacyId);
-  assert.equal(library.bound, true);
+  assert.equal(library.externalThreadId, null);
+  assert.equal(library.bound, false);
 });
 
 test("legacy stmem fork entry point is closed", t => {

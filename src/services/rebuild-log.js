@@ -81,12 +81,4 @@ function associateRebuildStateWithBinding(threadId, bindingId) {
   return state;
 }
 
-function unscopedRebuildState(threadId) {
-  const state = readRebuildState(threadId);
-  return {
-    contextUsage: !!state.contextUsage && !state.contextUsage.bindingId,
-    lastCompleted: state.lastCompleted?.status === "completed" && !state.lastCompleted.bindingId,
-  };
-}
-
-module.exports={appendRebuildLog,latestSuccessfulRebuild,readRebuildState,updateContextUsage,associateRebuildStateWithBinding,unscopedRebuildState,stateFile};
+module.exports={appendRebuildLog,latestSuccessfulRebuild,readRebuildState,updateContextUsage,associateRebuildStateWithBinding,stateFile};

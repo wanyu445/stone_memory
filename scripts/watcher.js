@@ -5,7 +5,7 @@
  * 策略:
  *   - 线程文件变化后立即触发增量同步（防抖 + 单线程串行）
  *   - 低频巡检作为 fs.watch 丢事件时的兜底
- *   - 发现昨天或更早的日期文件 && 未挖掘 → 跑 Miner (feelings + features)
+ *   - 按北京时间计划，经过 stmem schedule tick 追加已闭合窗口
  *   - 全写 log，不重复挖
  *
  * 用法:
@@ -16,14 +16,14 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { execFile, execSync } = require("child_process");
+const { execFile } = require("child_process");
 
 const { getCfg, getThreadDir, listMemoryIds, getMemoryRuntimeConfig, getMemoryContext } = require("../src/config");
 const { listJsonlRecursive } = require("../src/lib/archive-paths");
-const { requiresRemine, shouldAttempt } = require("../src/services/mining-state");
+const { readSchedule } = require("../src/services/mining-schedule");
 const { resolveAutoCompactConfig } = require("../src/services/auto-compact-config");
 const { ingestThreadFile: ingestSharedThreadFile } = require("../src/services/thread-ingest");
-const { resolveAutomaticActions, shouldAutoMineDate } = require("../src/services/automatic-mining-policy");
+const { resolveAutomaticActions } = require("../src/services/automatic-mining-policy");
 const { runPostMiningHooks } = require("../src/services/post-mining-hooks");
 const { processMatches } = require("../src/lib/process-identity");
 const { acquireProcessLock } = require("../src/lib/process-lock");
@@ -70,70 +70,10 @@ function getArchiveDir(tid) {
   return path.join(getThreadDir(tid), "memory", "archive");
 }
 
-function loadMiningState(tid) {
-  const store = new MemoryStore({ memoryDir: path.join(getThreadDir(tid), "memory"), threadId: tid });
-  try {
-    return Object.fromEntries(store.listDayStates().map(row => [`day:${row.source_date}`, {
-      status: row.status, attempt: row.attempt, nextRetryAt: row.next_retry_at,
-      messageCount: row.message_count, archiveFingerprint: row.archive_fingerprint,
-      completedAt: row.completed_at,
-    }]));
-  } finally { store.close(); }
-}
-
-function readArchiveDay(tid, date) {
-  const store = new MemoryStore({ memoryDir: path.join(getThreadDir(tid), "memory"), threadId: tid });
-  try { return store.listMessages({ date }); }
-  finally { store.close(); }
-}
-
 function scanArchiveDates(tid) {
   const store = new MemoryStore({ memoryDir: path.join(getThreadDir(tid), "memory"), threadId: tid });
   try { return store.listMessageDates(); }
   finally { store.close(); }
-}
-
-async function runMining(tid, dateStr, { force = false, threadConfig = {} } = {}) {
-  const scriptPath = path.join(__dirname, "stmem-mine.js");
-  const cmd = `${process.execPath} ${scriptPath} --thread ${tid} --date ${dateStr}${force ? " --force" : ""}`;
-  log(`[${tid}] 开始挖掘 ${dateStr} ...`);
-
-  try {
-    const output = execSync(cmd, { encoding: "utf8", timeout: 600_000, cwd: path.dirname(__dirname), windowsHide: true });
-    const lastLines = output.trim().split("\n").slice(-5).join(" | ");
-    log(`[${tid}] 完成 ${dateStr}: ${lastLines}`);
-
-    const store = new MemoryStore({ memoryDir: path.join(getThreadDir(tid), "memory"), threadId: tid });
-    let feelingCount;
-    let featureCount;
-    try {
-      feelingCount = store.listFeelings({ date: dateStr }).length;
-      featureCount = store.listFeatures({ date: dateStr }).length;
-    } finally {
-      store.close();
-    }
-    log(`[${tid}] ${dateStr} 产出: ${feelingCount} feelings, ${featureCount} features`);
-
-    const hookResults = runPostMiningHooks({
-      threadId: tid,
-      date: dateStr,
-      today: beijingToday(),
-      force,
-      threadConfig,
-      projectRoot: path.dirname(__dirname),
-    });
-    for (const result of hookResults) {
-      if (result.attempted && result.ok) {
-        log(`[${tid}] ${dateStr} 自动模块 ${result.id} 完成: ${result.output || ""}`);
-      } else if (result.attempted) {
-        log(`[${tid}] ${dateStr} 自动模块 ${result.id} 失败（不重试）: ${result.error?.message || "unknown error"}`);
-      }
-    }
-    return true;
-  } catch (err) {
-    log(`[${tid}] 挖掘 ${dateStr} 失败: ${err.message}`);
-    return false;
-  }
 }
 
 function runAutoCompact(tid) {
@@ -258,8 +198,7 @@ async function flushSync(tid, bindingId = null) {
       const dateChanged = state.latestArchiveDate && latestArchiveDate && state.latestArchiveDate !== latestArchiveDate;
       state.latestArchiveDate = latestArchiveDate;
       if (dateChanged && actions.mine) {
-        log(`[${tid}] SQLite 对话日期已推进到 ${latestArchiveDate}，按 mining state 检查待挖日期`);
-        await checkAndMine(tid);
+        await checkImports(tid);
       }
       if (actions.sync) {
         for (const binding of enabledWatcherBindings(tid)) {
@@ -351,39 +290,30 @@ function watchMemoryBindings(tid) {
   return { close() { clearInterval(timer); for (const entry of watchers.values()) entry.watcher?.close(); } };
 }
 
-async function checkAndMine(tid) {
-  await checkImports(tid);
-  const archiveDates = scanArchiveDates(tid);
-  if (!archiveDates.length) return false;
-  const miningState = loadMiningState(tid);
-  const bjToday = beijingToday();
-  const threadConfig = getMemoryRuntimeConfig(tid);
-  const actions = resolveAutomaticActions(threadConfig);
-  if (!actions.mine) return false;
-
-  const messagesByDate = new Map();
-  const messagesFor = date => {
-    if (!messagesByDate.has(date)) messagesByDate.set(date, readArchiveDay(tid, date));
-    return messagesByDate.get(date);
-  };
-  const pending = archiveDates.filter(d => d < bjToday
-    && shouldAutoMineDate(d, {
-      today: bjToday,
-      automaticMemoryMaintenance: actions.mine,
-    })
-    && (shouldAttempt(miningState, d, messagesFor(d)) || requiresRemine(miningState, d, messagesFor(d))));
-
-  let minedAny = false;
-  if (pending.length > 0) {
-    log(`[${tid}] 发现 ${pending.length} 天待挖掘: ${pending.join(", ")}`);
-    for (const dateStr of pending) {
-      const force = requiresRemine(miningState, dateStr, messagesFor(dateStr));
-      if (await runMining(tid, dateStr, { force, threadConfig })) minedAny = true;
-    }
+// Keep the worker responsive to archive updates and supervisor shutdown while
+// the CLI is generating. Do not echo CLI output: it may contain model details.
+const scheduleChildren = new Set();
+process.once("exit", () => { for (const child of scheduleChildren) child.kill(); });
+async function checkSchedule(tid) {
+  const status = readSchedule(tid);
+  if (!status.enabled || status.needsConfirmation || (status.initialized && !status.pendingDays)) return false;
+  const result = await new Promise((resolve, reject) => {
+    const args = [path.resolve(__dirname, "../bin/stmem"), "schedule", "tick", "--memory", tid, "--apply"];
+    const child = execFile(process.execPath, args, { windowsHide: true, maxBuffer: 8*1024*1024 }, (err, stdout) => {
+      scheduleChildren.delete(child);
+      try {
+        if (err) throw err;
+        resolve(JSON.parse(stdout.trim().split("\n").at(-1)));
+      } catch { reject(new Error("定时生成未完成，请检查计划状态")); }
+    });
+    scheduleChildren.add(child);
+  });
+  for (const date of result.processedDates) {
+    const hooks = runPostMiningHooks({ threadId: tid, date, today: beijingToday(), force: false,
+      threadConfig: getMemoryRuntimeConfig(tid), projectRoot: path.dirname(__dirname) });
+    for (const hook of hooks) if (hook.attempted && !hook.ok) log(`[${tid}] ${date} 自动模块 ${hook.id} 失败`);
   }
-
-  return minedAny;
-
+  return result.processedDates.length > 0;
 }
 
 async function main() {
@@ -447,13 +377,14 @@ async function main() {
   while (true) {
     for (const tid of threadIds) {
       try {
-        // 启动时同步一次，之后这里只承担低频漏事件兜底。
-        await flushSync(tid);
-        // Mining is triggered by flushSync only when the archive advances to a
-        // new conversation date. Starting/restarting a worker must not turn
-        // historical gaps into an immediate catch-up job.
-        const minedAny = false;
         const actions = resolveAutomaticActions(getMemoryRuntimeConfig(tid));
+        const state = getSyncState(tid);
+        const due = actions.mine && readSchedule(tid).pendingDays > 0;
+        if (due || !state.nextPoll || Date.now() >= state.nextPoll) {
+          await flushSync(tid);
+          state.nextPoll = Date.now() + intervalSec * 1000;
+        }
+        const minedAny = actions.mine && !state.running && await checkSchedule(tid);
         if (actions.compact && (!compactChecked.has(tid) || minedAny)) {
           compactChecked.add(tid);
           await runAutoCompact(tid);
@@ -463,7 +394,7 @@ async function main() {
       }
     }
     if (once) break;
-    await new Promise(r => setTimeout(r, intervalSec * 1000));
+    await new Promise(r => setTimeout(r, Math.min(intervalSec * 1000, 60000 - Date.now() % 60000)));
   }
 
   for (const watcher of fileWatchers) watcher.close();

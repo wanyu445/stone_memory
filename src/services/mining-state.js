@@ -35,6 +35,9 @@ function shouldAttempt(state, date, messages, now = Date.now()) {
 function requiresRemine(state, date, messages) {
   const day = getDayState(state, date);
   if (!day || !["completed", "completed_empty"].includes(day.status)) return false;
+  // Incremental windows own the unprocessed tail. --all must not silently
+  // promote a later message to a destructive full-day replacement.
+  if (day.archiveFingerprint?.startsWith("schedule:")) return false;
   const completedAt = Date.parse(day.completedAt || "");
   if (!Number.isFinite(completedAt)) return false;
   return (Array.isArray(messages) ? messages : []).some(message => {

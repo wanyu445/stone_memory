@@ -130,6 +130,12 @@ switch (cmd) {
   case "term-timeline":
     require(path.join(SCRIPTS, "stmem-term-timeline"));
     break;
+  case "strategy":
+    require(path.join(SCRIPTS, "stmem-strategy"));
+    break;
+  case "schedule":
+    require(path.join(SCRIPTS, "stmem-schedule"));
+    break;
   case "mine":
     require(path.join(SCRIPTS, "stmem-mine"));
     break;

@@ -64,10 +64,10 @@ test("automatic mining only considers completed dates", () => {
   }), false);
 });
 
-test("watcher restart does not immediately catch up historical mining gaps", () => {
+test("watcher delegates the schedule to CLI independently of archive date changes", () => {
   const watcher = fs.readFileSync(path.join(__dirname, "..", "scripts", "watcher.js"), "utf8");
-  assert.equal((watcher.match(/await checkAndMine\(tid\)/gu) || []).length, 1);
-  assert.match(watcher, /if \(dateChanged && actions\.mine\)[\s\S]*?await checkAndMine\(tid\)/);
+  assert.doesNotMatch(watcher, /checkAndMine|requiresRemine|stmem-mine\.js/);
+  assert.match(watcher, /"schedule", "tick", "--memory", tid, "--apply"/);
   const pollingLoop = watcher.slice(watcher.indexOf("while (true)"));
-  assert.match(pollingLoop, /const minedAny = false/);
+  assert.match(pollingLoop, /actions\.mine && !state\.running && await checkSchedule\(tid\)/);
 });

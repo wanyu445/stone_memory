@@ -193,7 +193,15 @@ async function main() {
   }
 
   let deepseekConfig;
-  try {
+  if (check && args.includes('--flash-only')) {
+    deepseekConfig = resolveMiningApiCredentials({config:loadConfig(), threadId:tid,
+      provider:'deepseek', model:'deepseek-v4-flash', diagnostic:true});
+    if (!deepseekConfig.apiKey) {
+      console.log(JSON.stringify({ok:false,code:'API_KEY_MISSING'}));
+      return;
+    }
+    deepseekConfig.apiProfile='optimized';
+  } else try {
     deepseekConfig = resolveApiConfig(tid, forceApi, forceSub, { diagnostic: check, model, apiProfile });
   } catch (error) {
     if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
@@ -238,6 +246,10 @@ async function main() {
   if (check) {
     const date = targetDate || miner._yesterday();
     const result = await miner.diagnose(date);
+    if (args.includes('--flash-only')) {
+      console.log(JSON.stringify({ok:result.ok,code:result.code}));
+      return;
+    }
     console.log(jsonOutput ? JSON.stringify({ date, mode: deepseekConfig.apiKey || forceApi ? "api" : "subagent", ...result }, null, 2)
       : `挖掘自检 ${result.ok ? "通过" : "失败"}（${result.code}）\n${result.reason}\n\n实际返回：\n${result.actualResponse?.content || result.actualResponse?.body || "（无响应内容）"}`);
     if (!result.ok) process.exitCode = 1;

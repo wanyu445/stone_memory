@@ -1109,6 +1109,15 @@ function readableRebuildPreview(threadId, request, stats) {
 }
 
 async function handleApi(req, res, url, { isRemote = false } = {}) {
+  const flash = url.pathname.match(/^\/api\/libraries\/([^/]+)\/mining\/flash-check$/);
+  if (flash && req.method === 'POST') {
+    const id = decodeURIComponent(flash[1]);
+    getMemoryContext(id);
+    const {date} = await readJson(req);
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return error(res,422,'请选择一天');
+    const result = JSON.parse(await runStmemAsync(['mine','--memory',id,'--date',date,'--api','--check','--flash-only','--json']));
+    return json(res,200,{memoryId:id,date,model:'deepseek-v4-flash',ok:result.ok===true,code:result.code});
+  }
   const automation = url.pathname.match(/^\/api\/(?:libraries\/([^/]+)\/)?automation$/);
   if (automation) return require('./routes/automation')(req, res, automation[1], { json, readJson, runStmemAsync });
   const windowRoute = url.pathname.match(/^\/api\/libraries\/([^/]+)\/windows(?:\/(plan|apply))?$/);

@@ -90,7 +90,7 @@ test('reader: isolated HTTP calendar, filters, stable focus and read-only storag
     assert.deepEqual(Object.keys(selected.rows[0]),['id','revision']);
     assert.deepEqual((await get('summarySelection',{anchorsOnly:1,state:'event'})).rows.map(r=>r.id),['a']);
     const read = async id => (await get('summaries',{focusId:id})).rows.find(r=>r.id===id);
-    const item = async (id,action,text) => ({id,revision:(await read(id)).revision,action,text});
+    const item = async (id,action,text,extra={}) => ({id,revision:(await read(id)).revision,action,text,...extra});
     const post = async items => {
       const origin = `http://127.0.0.1:${server.address().port}`;
       const res = await fetch(`${origin}/api/libraries/${memoryId}/feelings/revise`,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({items})});
@@ -120,6 +120,20 @@ test('reader: isolated HTTP calendar, filters, stable focus and read-only storag
     assert.equal((await read('b')).summary_mode,'daily'); assert.equal((await read('b')).coarse_summary,'旧稿');
     assert.equal(injectable().find(row=>row.id==='a').content,'人工稿');
     assert.equal(injectable().find(row=>row.id==='b').content,'改写后');
+    const beforeImportance = await read('c');
+    const importance = await item('c','importance',undefined,{importance:5});
+    assert.deepEqual((await post([{...importance,importance:6}])).failed,['c']);
+    assert.deepEqual((await post([{...importance,importance:0}])).failed,['c']);
+    assert.deepEqual((await post([importance])).saved,['c']);
+    const afterImportance = await read('c');
+    assert.equal(afterImportance.importance,5); assert.equal(afterImportance.source,'manual');
+    assert.equal(afterImportance.content,beforeImportance.content); assert.equal(afterImportance.summary_mode,beforeImportance.summary_mode);
+    assert.equal(afterImportance.coarse_summary,'留档'); assert.notEqual(afterImportance.revision,beforeImportance.revision);
+    assert.deepEqual((await post([importance])).failed,['c']);
+    assert.deepEqual((await post([{...await item('c','importance',undefined,{importance:2}),importance:2,text:'ignored'}])).saved,['c']);
+    assert.equal((await read('c')).content,beforeImportance.content);
+    await post([await item('c','edit','人工改文',{importance:4})]);
+    assert.equal((await read('c')).content,'人工改文'); assert.equal((await read('c')).importance,4);
     const check = new MemoryStore({memoryDir,threadId:memoryId});
     try {
       assert.throws(()=>check.replaceDay(date,{feelings:[]}),/人工/);

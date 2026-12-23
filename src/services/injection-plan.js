@@ -8,10 +8,11 @@ const {parseRebuildDryRun} = require('./rebuild-dry-run');
 const {context,project,policyOf,savePolicy,digest,fail} = require('./injection-policy');
 const {rebuildScope,verifyRebuild,queuedFor,rebuildMode} = require('./window-actions');
 
-function run(memoryId,args) {
+function run(memoryId,args,page) {
+  const env = {...process.env,STMEM_STRATEGY_PAGE:page ? String(page) : ''};
   const cwd = path.resolve(__dirname,'../..');
   return spawnSync(process.execPath,[path.join(cwd,'bin/stmem'),'rebuild','--memory',memoryId,...args],
-    {cwd,encoding:'utf8',maxBuffer:32*1024*1024});
+    {cwd,env,encoding:'utf8',maxBuffer:32*1024*1024});
 }
 function snapshot(ctx,bindingId,policy) {
   if (ctx.layout!=='memory-v1') fail('STRATEGY_READ_ONLY');
@@ -33,15 +34,24 @@ function executePlan(ctx,input,apply) {
   const {scope,binding,plan} = snapshot(ctx,bindingId,policy);
   if (input.action==='execute' && (input.confirmed!==true || input.fingerprint!==plan.fingerprint)) fail('STRATEGY_STALE');
   const args = rebuildRequestCliArgs({...policy,bindingId,trigger:'web'});
-  const preview = run(memoryId,args);
+  const page = input.page===undefined ? 1 : input.page;
+  if (!Number.isSafeInteger(page) || page<1) fail('STRATEGY_INPUT');
+  const preview = run(memoryId,args,apply ? null : page);
   if (preview.status!==0 || !/====== DRY RUN ======/.test(preview.stdout)) fail('STRATEGY_PREVIEW');
-  const {raw,watermarkFeelingId,...stats} = parseRebuildDryRun(preview.stdout,binding.provider);
+  const {marker} = require('./injection-originals');
+  const lines = preview.stdout.split('\n');
+  const details = lines.find(line=>line.startsWith(marker));
+  const {raw,watermarkFeelingId,...stats} = parseRebuildDryRun(lines.filter(line=>!line.startsWith(marker)).join('\n'),binding.provider);
   if (stats.windowDays!==policy.windowDays || stats.estimatedOutputBytes===null || stats.fullArchiveBytes===null) fail('STRATEGY_PREVIEW');
   stats.injectedRules ??= 0;
   stats.reductionPercent = stats.fullArchiveBytes ? (1-stats.estimatedOutputBytes/stats.fullArchiveBytes)*100 : null;
   // A live conversation, rule, anchor, layout or policy may have changed during dry-run.
   if (snapshot(context(memoryId),bindingId,policy).plan.fingerprint!==plan.fingerprint) fail('STRATEGY_STALE');
-  if (!apply) return {...plan,stats};
+  if (!apply) {
+    if (!details) fail('STRATEGY_PREVIEW');
+    const originals = JSON.parse(Buffer.from(details.slice(marker.length),'base64').toString('utf8'));
+    return {...plan,stats,originals};
+  }
   const response = {memoryId,bindingId,mode:plan.mode};
   const queued = plan.mode==='queue';
   const result = run(memoryId,[...args,queued?'--queue':'--apply']);
@@ -70,8 +80,8 @@ function executePlan(ctx,input,apply) {
 }
 
 const fields = {
-  read:['action','bindingId'],save:['action','bindingId','revision','policy'],
-  preview:['action','bindingId','policy'],execute:['action','bindingId','policy','fingerprint','confirmed'],
+  read:['action','bindingId'],save:['action','bindingId','revision','policy','dshThreshold'],
+  preview:['action','bindingId','policy','page'],execute:['action','bindingId','policy','fingerprint','confirmed'],
 };
 function strategy(memoryId,input,apply=false) {
   if (!input || !Object.hasOwn(fields,input.action) || typeof input.action!=='string' ||

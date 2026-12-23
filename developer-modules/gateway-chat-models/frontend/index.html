@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>网关聊天模型 · Stone Memory</title>
+  <link rel="stylesheet" href="../../developer-kit/module-shell.css">
+  <link rel="stylesheet" href="styles.css">
+  <script data-scoped src="../../developer-kit/runtime.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <stone-module-page eyebrow="GATEWAY · CHAT MODELS" title="网关聊天模型" description="给当前记忆体选择网关聊天模型；接入此配置的网关会使用它，记忆始终是同一份。">
+    <p class="memory-label">当前记忆体：<strong data-stone-library>已选择</strong></p>
+    <div id="app" aria-live="polite"><p class="state-message">正在读取模型设置…</p></div>
+  </stone-module-page>
+</body>
+</html>

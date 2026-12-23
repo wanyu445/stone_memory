@@ -35,7 +35,7 @@ function requestFromArgs(args, threadId, getCfg) {
   const complete = ["--window", "--tool-pairs", "--summary-limit", "--min-importance"].every(k => args.includes(k));
   const saved = complete ? null : require("../src/services/injection-policy").savedPolicy(threadId,valueAfter(args,"--binding"));
   const { normalizeRebuildRequest } = require("../src/services/rebuild-request");
-  return { threadId, ...normalizeRebuildRequest({
+  return { threadId, ...(plan.trimFingerprint !== undefined ? { trimFingerprint: plan.trimFingerprint } : {}), ...normalizeRebuildRequest({
     threadId,
     bindingId: valueAfter(args, "--binding") || "",
     window: valueAfter(args, "--window") ?? saved?.windowDays ?? getCfg("windowDays", threadId, 1),
@@ -49,12 +49,21 @@ function requestFromArgs(args, threadId, getCfg) {
   }, { trigger: "cli" }) };
 }
 
-function runRuntimeRebuild({ runtime, threadId, summary, context, trim, trigger, planFile = "", apply = false, binding = null }) {
+function runRuntimeRebuild(request) {
+  if (request.apply && request.trimFingerprint !== undefined) {
+    return require('../src/services/trim-plan').guarded(request,request.binding,scope=>runResolvedRebuild(request,scope));
+  }
+  return runResolvedRebuild(request);
+}
+
+function runResolvedRebuild({ runtime, threadId, summary, context, trim, trigger, planFile = "", apply = false, binding = null }, scope = null) {
   const strategy = getRebuildStrategy(runtime);
   if (strategy.hostManaged) throw new Error("DSH rebuild 必须从目标桌面会话内执行 /rebuild，由宿主 Session API 提交；stmem 不会直接改写 DSH generation");
+  let trimmed;
   if (apply && planFile) {
     const { permanentlyTrimThread } = require("../src/services/rebuild-workbench");
-    const trimmed = permanentlyTrimThread(threadId, readPlan(planFile), binding);
+    trimmed = permanentlyTrimThread(threadId, trim, binding);
+    if (scope) scope.target = require('../src/services/trim-plan').fileHash(scope.file);
     console.log(`[stmem] permanent trim: messages=${trimmed.removedMessages}, tools=${trimmed.removedTools}, archive=${trimmed.archiveMessages}, full=${trimmed.fullRecords}`);
   }
   const script = path.join(__dirname, strategy.script);
@@ -76,10 +85,15 @@ function runRuntimeRebuild({ runtime, threadId, summary, context, trim, trigger,
     STMEM_REBUILD_SESSION_ROOT: binding.sessionRoot,
     STMEM_REBUILD_THREAD_FILE: binding.resolvedThreadFile,
   } : process.env;
-  const result = spawnSync(process.execPath, spawnArgs, { stdio: "inherit", cwd: path.dirname(__dirname), env });
+  const result = spawnSync(process.execPath, spawnArgs, { stdio: scope ? ["ignore","pipe","inherit"] : "inherit", encoding:"utf8", maxBuffer:32*1024*1024, cwd: path.dirname(__dirname), env });
   if (result.error) {
     console.error(result.error.message);
     return 1;
+  }
+  if (scope && result.status===0) {
+    const integrity = require('../src/services/trim-plan').verify(threadId,binding,scope,result.stdout);
+    console.log(JSON.stringify({trimmed,backupVerified:true,integrity}));
+    if (!integrity.healthy) return 1;
   }
   return Number.isInteger(result.status) ? result.status : 1;
 }
@@ -190,7 +204,9 @@ function main() {
       console.error(`${runtime} 不支持 rebuild queue${runtime === "codex" ? "：请使用 --apply，并在成功后立即完全重启 Codex/app-server" : ""}`);
       process.exit(1);
     }
-    const request = enqueueRebuild(requestFromArgs(args, threadId, getCfg));
+    const row = requestFromArgs(args, threadId, getCfg);
+    const request = row.trimFingerprint === undefined ? enqueueRebuild(row) :
+      require('../src/services/trim-plan').guarded(row,binding,()=>enqueueRebuild(row));
     console.log(JSON.stringify({ queued: true, ...request }, null, 2));
     return;
   }
@@ -215,7 +231,7 @@ function main() {
     }
     // apply 是同步写入，不借道队列。Codex 应用前清除该线程遗留任务，
     // 避免旧请求在后续 MCP 启动时复活并再次替换线程文件。
-    if (strategy.discardQueueBeforeApply) discardQueuedRebuild(threadId);
+    if (strategy.discardQueueBeforeApply && request.trimFingerprint === undefined) discardQueuedRebuild(threadId);
     const status = runRuntimeRebuild({ ...request, runtime, planFile: valueAfter(args, "--plan"), apply: true, binding });
     process.exit(status);
   }

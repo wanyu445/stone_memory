@@ -36,6 +36,8 @@ function listDeveloperModules(publicDir = PUBLIC_DIR) {
     .filter(item => !item.errors.length && item.manifest.entry?.frontend && !item.manifest.legacy?.frontend)
     .map(item => ({
       id: item.id,
+      settingsPlacement: String(item.manifest.settingsPlacement || ""),
+      settingsVisibilityCommand: String(item.manifest.settingsVisibilityCommand || ""),
       title: String(item.manifest.title || item.id),
       summary: String(item.manifest.summary || ""),
       contributor: String(item.manifest.contributor || "Stone Memory"),
@@ -69,6 +71,7 @@ function listDeveloperAdapters(adapterRoot = path.join(PROJECT_ROOT, "developer-
           host: String(manifest.host || "gateway"),
           status: String(manifest.status || "registered"),
           enabled: manifest.enabled !== false,
+          frontend: manifest.entry?.frontend ? `/developer-adapters/${id}/` : null,
         }];
       } catch {
         return [];
@@ -164,4 +167,20 @@ function serveNotebookAsset(req, res, asset) {
   return true;
 }
 
-module.exports = { listDeveloperModules, listDeveloperAdapters, serveCanonicalDeveloperModule, serveLegacyDreamLab, serveStatic, serveNotebookAsset };
+function serveDeveloperAdapter(req,res,pathname) {
+  const match=pathname.match(/^\/developer-adapters\/([a-z0-9-]+)(?:\/(.*))?$/u);
+  if(!match)return false;
+  const runtime=require('../services/developer-adapter-runtime');
+  let loaded;
+  try { loaded = runtime.load(match[1]); } catch { return false; }
+  const entry=loaded.manifest.entry?.frontend;
+  if(!entry)return false;
+  const base=path.dirname(runtime.inside(loaded.dir,entry));
+  const file=runtime.inside(base,match[2]||path.basename(entry));
+  if(!fs.existsSync(file)||!fs.statSync(file).isFile())return false;
+  const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
+  if(!types[path.extname(file)])return false;
+  res.writeHead(200,{'content-type':types[path.extname(file)],'cache-control':'no-store'});
+  fs.createReadStream(file).pipe(res);return true;
+}
+module.exports = { listDeveloperModules, listDeveloperAdapters, serveDeveloperAdapter, serveCanonicalDeveloperModule, serveLegacyDreamLab, serveStatic, serveNotebookAsset };

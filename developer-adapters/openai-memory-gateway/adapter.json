@@ -1,0 +1,31 @@
+{
+  "adapterVersion": 1,
+  "id": "openai-memory-gateway",
+  "name": "通用记忆网关",
+  "title": "通用记忆网关",
+  "host": "openai-compatible-or-memory-protocol",
+  "version": "0.1.2",
+  "description": "OpenAI 兼容聊天入口与宿主记忆协议，共用正式记忆选择和录入。",
+  "distribution": "independent",
+  "schedule": {"owner":"host","syncPerDay":0,"mineAfterImport":false},
+  "protocol": {"ingress":"protocol/ingress.schema.json","egress":"protocol/egress.schema.json","memoryBlock":"protocol/memory-block.schema.json"},
+  "mining": "manual",
+  "delivery": "per_request_json",
+  "entry": {
+    "frontend": "frontend/index.html",
+    "gateway": "src/http.js",
+    "commands": {
+      "status": "src/manage.js",
+      "create": "src/manage.js",
+      "toggle": "src/manage.js",
+      "rotate": "src/manage.js",
+      "preview": "src/manage.js",
+      "settings": "src/manage.js",
+      "retry": "src/manage.js",
+      "cleanup": "src/manage.js",
+      "sync": "src/run-sync.js",
+      "export": "src/run-sync.js",
+      "turn-save": "src/manage.js"
+    }
+  }
+}

@@ -5,6 +5,11 @@ const { spawnSync, spawn } = require("child_process");
 const { STMEM_BIN, PROJECT_ROOT } = require("./paths");
 
 function safeStmemFailure(stderr, command, status) {
+  if(command==='adapter'||command==='gateway'){
+    const safe=['字符预算不足以容纳启用规则和受保护锚点；请提高预算','记忆或设置已变化，请重新生成预览','设置已变化，请刷新后再操作','另一个设置操作正在进行，请稍后重试','请填写 1–80 字的名称'];
+    const known=safe.find(message=>String(stderr).includes(message));
+    return known||`stmem ${command} 操作未完成，请检查状态后重试`;
+  }
   const lines = String(stderr || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const marked = lines.reverse().find(line =>
     /^\[(?:memory-miner|memory-compressor)\]\s+(?:subagent\s+)?error:/i.test(line)

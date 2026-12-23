@@ -453,6 +453,13 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
   // 2. Pre-window: 记忆块 + 片段交替注入
   let pendingMemory = []; // 当前累积的记忆 feelings
   let retainedMessages = 0;
+  const originals = require('../src/services/injection-originals').originalPreview(dryRun);
+  const observer = source => originals ? (role,content,extra) => {
+    const id = emit(role,content,extra);
+    if (id) originals.add(source,extra.timestamp,role,content);
+    return id;
+  } : emit;
+  const emitRetain = observer('retain'), emitRecent = observer('recent');
 
   // 只按本次摘要筛选结果构造历史记忆块。
   const allPreDates = new Set(fragmentDates);
@@ -478,7 +485,7 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
           message: { content: cleanText },
         };
         const before = stats.windowMsg;
-        outputCleanMessage(msg, emit, stats, preservedToolIds);
+        outputCleanMessage(msg, emitRetain, stats, preservedToolIds);
         retainedMessages += stats.windowMsg - before;
       }
       // 该日期未被 retain 的 feelings → 进 pendingMemory (下一个记忆块)
@@ -509,7 +516,7 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
       ? content.filter(block => block.type === "text" || block.type === "thinking").map(block => block.text || "").filter(Boolean).join("\n").trim()
       : "";
     if (selectableText && plan.excludedMessages.has(itemKey(msg.timestamp, msg.type, selectableText))) continue;
-    outputCleanMessage(msg, emit, stats, preservedToolIds);
+    outputCleanMessage(msg, emitRecent, stats, preservedToolIds);
   }
 
   // === UUID 链完整性：补上因源文件 JSON 损坏导致的断链 ===
@@ -543,6 +550,7 @@ function rebuildThread(inputPath, outputPath, dryRun, windowDays, toolPairsOverr
   const byteReduction = fullArchiveSize > 0 ? (1 - estimatedOutputSize / fullArchiveSize) * 100 : null;
 
   if (dryRun) {
+    originals?.report();
     console.log("\n[rebuild] ====== DRY RUN ======");
     console.log(`  Window:            ${windowDays} days (since ${cutoffDate})`);
     console.log(`  Original messages: ${totalOriginal}`);

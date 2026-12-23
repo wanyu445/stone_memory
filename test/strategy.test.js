@@ -114,3 +114,38 @@ test('SM16：写后检查失败不报生效、不重放，策略试算不补建�
  assert.throws(()=>strategy(id,confirm(plan),true),/STRATEGY_STALE/);
  assert.equal(writes,1);
 });
+
+test('SM16：DSH 阈值按记忆体共享，拒绝跨平台、错误数值及过期写入',async()=>{
+ const id=memory(),a=add(id,'codex-threshold'),b=add(id,'host-threshold','dsh'),c=add(id,'host-other','dsh');
+ const initial=await api(id,b.bindingId);
+ assert.deepEqual(initial.dshThreshold,{thresholdRebuildEnabled:false,thresholdTokens:250000});
+ assert.equal((await api(id,a.bindingId)).dshThreshold,null);
+ const body={action:'save',bindingId:b.bindingId,revision:initial.revision,dshThreshold:{thresholdRebuildEnabled:true,thresholdTokens:123456}};
+ await api(id,{...body,bindingId:a.bindingId},403);
+ for(const thresholdTokens of [999,100000001,'1000',1.5]) await api(id,{...body,dshThreshold:{...body.dshThreshold,thresholdTokens}},422);
+ const after=await api(id,body);assert.deepEqual(after.dshThreshold,body.dshThreshold);
+ assert.deepEqual(after.bindings,initial.bindings);
+ assert.deepEqual((await api(id,c.bindingId)).dshThreshold,body.dshThreshold);
+ await api(id,body,409);
+});
+
+test('SM16：只读试算列出最终保留原话与活跃日，翻页不改指纹',async()=>{
+ const id=memory(),a=add(id,'plan-originals'),b=add(id,'claude-originals','claude');
+ const memoryDir=path.join(getMemoryContext(id).root,'memory');
+ const store=new (require('../src/storage/memory-store').MemoryStore)({memoryDir,threadId:id});
+ try {
+  store.replaceDay('2026-10-29',{feelings:[{id:'anchor',content:'10月29日14:55，测试锚点。',importance:4}]});
+  store.insertMessages([{timestamp:'2026-10-29T06:55:00.000Z',sourceDate:'2026-10-29',role:'user',text:'synthetic anchor'}]);
+ } finally {store.close()}
+ fs.writeFileSync(path.join(memoryDir,'retain-config.json'),JSON.stringify({retain:{anchor:{startUtc:'2026-10-29T06:54:00.000Z',endUtc:'2026-10-29T06:56:00.000Z'}}}));
+ for(let i=0;i<21;i++)fs.appendFileSync(a.file,JSON.stringify({timestamp:`2026-11-20T01:01:${String(i).padStart(2,'0')}Z`,type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'item '+i}]}})+'\n');
+ const plan=await api(id,preview(a.bindingId));
+ assert.deepEqual(plan.originals.activeDates,['2026-11-12','2026-11-20']);
+ assert.equal(plan.originals.items.length,20);assert.equal(plan.originals.total,24);
+ assert.equal(plan.originals.items[0].source,'retain');assert.equal(plan.originals.items[0].text,'synthetic anchor');
+ const second=await api(id,{...preview(a.bindingId),page:2});assert.equal(second.fingerprint,plan.fingerprint);
+ assert.equal(second.originals.items.at(-1).text,'item 20');
+ const claude=await api(id,preview(b.bindingId));
+ assert.deepEqual(claude.originals.items.map(i=>i.text),['synthetic anchor','sample']);
+ await api(id,{...preview(a.bindingId),page:-1},422);
+});

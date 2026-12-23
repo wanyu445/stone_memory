@@ -836,6 +836,8 @@ function listDeveloperModules(publicDir = PUBLIC_DIR) {
       return {
       id: item.id,
       scope: String(item.manifest.scope || "memory"),
+      settingsPlacement: String(item.manifest.settingsPlacement || ''),
+      settingsVisibilityCommand: String(item.manifest.settingsVisibilityCommand || ''),
       title: String(item.manifest.title || legacyManifest.title || legacyManifest.name || item.id),
       summary: String(item.manifest.summary || legacyManifest.summary || legacyManifest.description || readmeSummary || `${item.manifest.title || item.id} 的功能、能力与使用说明请查看 README。`),
       contributor: String(item.manifest.contributor || legacyManifest.contributor || readmeContributor || "未署名"),
@@ -1109,8 +1111,11 @@ function readableRebuildPreview(threadId, request, stats) {
 }
 
 async function handleApi(req, res, url, { isRemote = false } = {}) {
+  const adapterResult = await require('./routes/developer-adapters').handleDeveloperAdapters(req,res,url);
+  if (adapterResult !== require('./route-result').NOT_HANDLED) return adapterResult;
   if (/^\/api\/libraries\/[^/]+\/schedule$/.test(url.pathname)) return require('./routes/schedule').handleSchedule(req,res,url);
   if (/^\/api\/libraries\/[^/]+\/strategy$/.test(url.pathname)) return require('./routes/strategy').handleStrategy(req,res,url);
+  if (/^\/api\/libraries\/[^/]+\/trim$/.test(url.pathname)) return require('./routes/trim').handleTrim(req,res,url);
   const flash = url.pathname.match(/^\/api\/libraries\/([^/]+)\/mining\/flash-check$/);
   if (flash && req.method === 'POST') {
     const id = decodeURIComponent(flash[1]);
@@ -2052,6 +2057,7 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
       const binding = bindingValue ? getConfiguredBinding(threadId, bindingValue) : null;
       if (!getRebuildStrategy(binding ? binding.provider : threadSettings.runtime).supportsQueue) return json(res, 409, { error: "Codex 不支持延时重建队列，请使用 apply 并在成功后立即重启 Codex/app-server" });
       const request = normalizeRebuildRequest({ ...body, trigger: "web" }, { windowDays: 1, toolPairs: 15, trigger: "web" });
+      if (request.trim.excludedMessages.length || request.trim.excludedTools.length) return json(res,409,{error:"永久裁剪须在目标窗口重新预览并确认"});
       const planDir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rebuild-queue-plan-"));
       const planFile = path.join(planDir, "plan.json");
       fs.writeFileSync(planFile, JSON.stringify(request.trim), { encoding: "utf8", mode: 0o600 });
@@ -2067,6 +2073,7 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
       const binding = bindingValue ? getConfiguredBinding(threadId, bindingValue) : null;
       if (getRebuildStrategy(binding ? binding.provider : threadSettings.runtime).requiresInteractiveQueue) return json(res, 409, { error: "Claude Code 必须使用重建队列，以避免 UUID 链断裂" });
       const request = normalizeRebuildRequest({ ...body, trigger: "web" }, { windowDays: 1, toolPairs: 15, trigger: "web" });
+      if (request.trim.excludedMessages.length || request.trim.excludedTools.length) return json(res,409,{error:"永久裁剪须在目标窗口重新预览并确认"});
       const planFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rebuild-plan-")), "plan.json");
       fs.writeFileSync(planFile, JSON.stringify(request.trim), "utf8");
       try {
@@ -2313,6 +2320,7 @@ function startWebServer({ host = "127.0.0.1", port = 4173 } = {}) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
     try {
+      if (url.pathname.startsWith('/adapter-gateway/') && await require('./routes/developer-adapters').handleAdapterGateway(req,res,url)) return;
       if (isPublicWebApiRoute(req.method, url.pathname) && url.pathname === "/api/auth/status") {
         let status = webAuth.status(req);
         // Legacy reverse-proxy installs can listen on loopback while browsers
@@ -2337,6 +2345,7 @@ function startWebServer({ host = "127.0.0.1", port = 4173 } = {}) {
         if (principal.refreshCookie) res.setHeader("set-cookie", principal.refreshCookie);
         return await handleApi(req, res, url, { isRemote: isRemoteRequest(req) });
       }
+      if (require('./static-files').serveDeveloperAdapter(req,res,url.pathname)) return;
       if (serveLegacyDreamLab(res, url)) return;
       if (serveCanonicalDeveloperModule(req, res, url.pathname)) return;
       if (serveStatic(req, res, url.pathname)) return;

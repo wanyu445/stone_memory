@@ -23,6 +23,7 @@ function normalizeRequest(input = {}) {
   return {
     threadId,
     ...request,
+    ...(input.trimFingerprint !== undefined ? { trimFingerprint: input.trimFingerprint } : {}),
     requestedAt: input.requestedAt || new Date().toISOString(),
     requestId: String(input.requestId || input.requestedAt || crypto.randomUUID()),
   };

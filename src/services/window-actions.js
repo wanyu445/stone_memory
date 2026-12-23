@@ -118,9 +118,9 @@ function queuedFor(memoryId) {
     return readQueue(file).filter(row => row.threadId === memoryId);
   });
 }
-function rebuildScope(ctx, binding) {
+function rebuildScope(ctx, binding, consumingRequestId = null) {
   const file = sourceFor(binding, true);
-  if (queuedFor(ctx.memoryId).length || fs.existsSync(file.replace(/\.jsonl$/i,'.rebuilt.jsonl'))) fail('WINDOW_BUSY');
+  if (queuedFor(ctx.memoryId).some(row => row.requestId !== consumingRequestId) || fs.existsSync(file.replace(/\.jsonl$/i,'.rebuilt.jsonl'))) fail('WINDOW_BUSY');
   const { dev, ino, size, mtimeNs, ctimeNs } = fs.statSync(file,{bigint:true});
   const files = [];
   function collect(name) {

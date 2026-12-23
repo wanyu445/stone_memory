@@ -20,6 +20,13 @@ function policyOf(input) {
   return {...policy,watermark:input.watermark};
 }
 
+// Shared memory.rebuild fields consumed by the compatible DSH host (#228).
+function thresholdOf(value) {
+  if (!value || Object.keys(value).length!==2 || typeof value.thresholdRebuildEnabled!=='boolean' ||
+      !Number.isInteger(value.thresholdTokens) || value.thresholdTokens<1000 || value.thresholdTokens>100000000) fail('STRATEGY_INPUT');
+  return {thresholdRebuildEnabled:value.thresholdRebuildEnabled,thresholdTokens:value.thresholdTokens};
+}
+
 function defaultsFor(ctx) {
   const base = ctx.memoryConfig?.rebuild || ctx.config;
   const strategy = base.strategy || {};
@@ -71,16 +78,19 @@ function project(ctx,bindingId=null) {
   if (Number.isFinite(usageRecord?.usedTokens) && usageRecord.usedTokens>=0) {
     const inputTokens = usageRecord.usedTokens;
     const limit = Number(ctx.memoryConfig?.rebuild?.contextWindowTokens || ctx.config.contextWindowTokens || usageRecord.detectedMaxTokens || usageRecord.maxTokens);
-    usage = {inputTokens,contextWindow:limit>0?limit:null,percent:limit>0?Math.round(inputTokens/limit*1000)/10:null,updatedAt:usageRecord.updatedAt || null};
+    usage = {inputTokens,contextWindow:limit>0?limit:null,percent:limit>0?Math.round(inputTokens/limit*1000)/10:null,updatedAt:usageRecord.updatedAt || usageRecord.observedAt || null,observedAt:usageRecord.observedAt || null};
   }
   const row = scoped('lastCompleted');
-  const fields = ['completedAt','recentMessages','retainedMessages','retainAnchors','injectedFeelings','injectedRules','preservedToolPairs','originalBytes','contextBytes','windowDays'];
+  const fields = ['completedAt','recentMessages','retainedMessages','retainAnchors','injectedFeelings','injectedRules','preservedToolPairs','originalBytes','contextBytes','windowDays','trigger','runtime','outputLines'];
   const lastCompleted = row?.status==='completed' ? Object.fromEntries(fields.map(k=>[k,row[k]??null])) : null;
   const suggestion = !selected ? '请选择目标窗口' : selected.mode==='host' ? '请在目标宿主会话内执行 /rebuild' :
     !selected.mode ? '该窗口只读' : !usage ? '尚无此窗口的用量报告' : !usage.contextWindow ? '尚无上下文上限，无法估算占用比例' :
     usage.percent>=80 ? '上下文用量较高，建议先试算重建' : '当前用量未达到 80%，可按需试算';
-  const revision = digest([memoryId,defaults,config,strategy]);
-  return {memoryId,bindingId,primaryBindingId:config.primaryBindingId || null,bindings,defaults,revision,readOnly,usage,lastCompleted,suggestion};
+  const rebuild = ctx.memoryConfig?.rebuild || {};
+  const threshold = {thresholdRebuildEnabled:rebuild.thresholdRebuildEnabled===true,thresholdTokens:rebuild.thresholdTokens ?? 250000};
+  const dshThreshold = selected?.mode==='host' && selected.enabled ? threshold : null;
+  const revision = digest([memoryId,defaults,config,strategy,threshold]);
+  return {memoryId,bindingId,primaryBindingId:config.primaryBindingId || null,bindings,defaults,revision,readOnly,usage,lastCompleted,suggestion,dshThreshold};
 }
 function savePolicy(ctx,input,apply) {
   const {bindingId,revision,policy} = input;
@@ -95,15 +105,21 @@ function savePolicy(ctx,input,apply) {
     const rebuild = memory.rebuild ||= {};
     const strategy = rebuild.strategy ||= {};
     const binding = current.bindingConfig.bindings.find(b=>b.id===bindingId);
-    if (!bindingId) {
-      const {windowDays,toolPairs,summaryLimit,minImportance,watermark} = policyOf(policy);
-      Object.assign(rebuild,{windowDays,keepToolPairs:toolPairs});
-      Object.assign(strategy,{configured:true,summaryLimit,minImportance,watermark});
-    } else {
-      if (!before.bindings.find(b=>b.bindingId===bindingId).mode) fail('STRATEGY_READ_ONLY');
-      strategy.overrides ||= {};
-      if (policy===null) delete strategy.overrides[bindingId];
-      else strategy.overrides[bindingId] = {createdAt:binding.createdAt,policy:policyOf(policy)};
+    if (Object.hasOwn(input,'dshThreshold')) {
+      if (!before.dshThreshold) fail('STRATEGY_READ_ONLY');
+      Object.assign(rebuild,thresholdOf(input.dshThreshold));
+    } else if (!Object.hasOwn(input,'policy')) fail('STRATEGY_INPUT');
+    if (Object.hasOwn(input,'policy')) {
+      if (!bindingId) {
+        const {windowDays,toolPairs,summaryLimit,minImportance,watermark} = policyOf(policy);
+        Object.assign(rebuild,{windowDays,keepToolPairs:toolPairs});
+        Object.assign(strategy,{configured:true,summaryLimit,minImportance,watermark});
+      } else {
+        if (!before.bindings.find(b=>b.bindingId===bindingId).mode) fail('STRATEGY_READ_ONLY');
+        strategy.overrides ||= {};
+        if (policy===null) delete strategy.overrides[bindingId];
+        else strategy.overrides[bindingId] = {createdAt:binding.createdAt,policy:policyOf(policy)};
+      }
     }
     if (!apply) return {memoryId:ctx.memoryId,valid:true,applied:false};
     strategy.generation = (strategy.generation || 0)+1;

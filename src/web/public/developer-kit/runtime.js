@@ -1,11 +1,15 @@
 (() => {
   "use strict";
 
+  // Embedded management pages must stay below the reverse proxy prefix and
+  // must not fall back to another tab's remembered memory for write actions.
+  const scoped = document.currentScript?.hasAttribute('data-scoped') === true;
+  const base = scoped ? new URL('../../', location.href) : null;
   const MODULE_THEME_BRIDGE_KEY = "stone-memory-developer-semantic-theme-v1";
   const appendSharedStyle = (href, marker) => {
     const link = document.createElement("link");
     link.rel = "stylesheet";
-    link.href = href;
+    link.href = scoped ? new URL(href.slice(1), base).href : href;
     link.dataset[marker] = "";
     document.head.append(link);
   };
@@ -52,16 +56,16 @@
 
   const params = new URLSearchParams(location.search);
   const THREAD_KEY = "stone-memory-developer-thread";
-  const requestedThreadId = params.get("memoryId") || params.get("threadId") || "";
+  const requestedThreadId = params.get("memoryId") || params.get("threadId") || (scoped && params.get("memory")) || "";
   if (requestedThreadId) {
     try { sessionStorage.setItem(THREAD_KEY, requestedThreadId); } catch {}
   }
   let rememberedThreadId = "";
   try { rememberedThreadId = sessionStorage.getItem(THREAD_KEY) || ""; } catch {}
-  const threadId = requestedThreadId || rememberedThreadId;
+  const threadId = requestedThreadId || (scoped ? "" : rememberedThreadId);
 
   function returnToDeveloperMode() {
-    const url = new URL("/", location.origin);
+    const url = scoped ? new URL(base) : new URL("/", location.origin);
     url.searchParams.set("view", "workshop");
     if (threadId) url.searchParams.set("threadId", threadId);
     location.href = url;
@@ -79,6 +83,7 @@
 
   async function currentLibrary() {
     if (!threadId) return null;
+    if (scoped) return { label: threadId };
     const data = await api(`/review-lab/api/libraries?threadId=${encodeURIComponent(threadId)}`);
     return data.libraries?.find(row => row.memoryId === threadId || row.threadId === threadId) || null;
   }
@@ -115,6 +120,7 @@
       const descriptionNode = root.querySelector(".description");
       descriptionNode.textContent = description;
       descriptionNode.hidden = !description;
+      if (scoped) root.querySelector("a").href = base.href;
       root.querySelector("a").addEventListener("click", event => {
         event.preventDefault();
         returnToDeveloperMode();

@@ -1,0 +1,1 @@
+{"schemaVersion":1,"conversationId":"synthetic-window","cursor":"fixture-2","messages":[{"externalId":"synthetic-u1","role":"user","timestamp":"2026-01-02T00:00:00Z","content":"Synthetic question"},{"externalId":"synthetic-a1","role":"assistant","timestamp":"2026-01-02T00:00:01Z","content":"Synthetic answer"}]}

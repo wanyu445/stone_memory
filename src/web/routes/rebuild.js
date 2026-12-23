@@ -119,6 +119,7 @@ async function handleRebuild(req, res, url) {
       const binding = configuredBinding(threadId, body.bindingId);
       if (!getRebuildStrategy(binding ? binding.provider : threadSettings.runtime).supportsQueue) return json(res, 409, { error: "Codex 不支持延时重建队列，请使用 apply 并在成功后立即重启 Codex/app-server" });
       const request = normalizeRebuildRequest({ ...body, trigger: "web" }, { windowDays: 1, toolPairs: 15, trigger: "web" });
+      if (request.trim.excludedMessages.length || request.trim.excludedTools.length) return json(res,409,{error:"永久裁剪须在目标窗口重新预览并确认"});
       const planDir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rebuild-queue-plan-"));
       const planFile = path.join(planDir, "plan.json");
       fs.writeFileSync(planFile, JSON.stringify(request.trim), { encoding: "utf8", mode: 0o600 });
@@ -133,6 +134,7 @@ async function handleRebuild(req, res, url) {
       const binding = configuredBinding(threadId, body.bindingId);
       if (getRebuildStrategy(binding ? binding.provider : threadSettings.runtime).requiresInteractiveQueue) return json(res, 409, { error: "Claude Code 必须使用重建队列，以避免 UUID 链断裂" });
       const request = normalizeRebuildRequest({ ...body, trigger: "web" }, { windowDays: 1, toolPairs: 15, trigger: "web" });
+      if (request.trim.excludedMessages.length || request.trim.excludedTools.length) return json(res,409,{error:"永久裁剪须在目标窗口重新预览并确认"});
       const planFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "stmem-rebuild-plan-")), "plan.json");
       fs.writeFileSync(planFile, JSON.stringify(request.trim), "utf8");
       try {

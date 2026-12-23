@@ -1,0 +1,27 @@
+{
+  "id": "gateway-chat-models",
+  "title": "网关聊天模型",
+  "summary": "可选的网关聊天模型设置；添加供应商、测试连接并为当前记忆体选择默认模型。",
+  "version": "0.1.0",
+  "sdkVersion": 1,
+  "scope": "memory",
+  "permissions": ["generation:use"],
+  "entry": {
+    "frontend": "frontend/index.html",
+    "commands": {
+      "status": "backend/commands/manage.js",
+      "list": "backend/commands/manage.js",
+      "save-provider": "backend/commands/manage.js",
+      "delete-provider": "backend/commands/manage.js",
+      "fetch-models": "backend/commands/manage.js",
+      "save-model": "backend/commands/manage.js",
+      "delete-model": "backend/commands/manage.js",
+      "test-model": "backend/commands/manage.js",
+      "select-model": "backend/commands/manage.js",
+      "clear-selection": "backend/commands/manage.js"
+    }
+  },
+  "storage": { "files": ["settings.json"] },
+  "settingsPlacement": "memory",
+  "settingsVisibilityCommand": "status"
+}

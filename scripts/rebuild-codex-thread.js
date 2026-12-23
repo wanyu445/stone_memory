@@ -296,6 +296,7 @@ function main() {
   if (ruleCount > 0) console.log(`[codex-rebuild] injected ${ruleCount} rules from rules/`);
 
   /** 输出一条常规消息（去重、去系统注入）+ 附属的 function_call 链 */
+  const originals = require('../src/services/injection-originals').originalPreview(!apply);
   function emitMessage(m, extraCallIds = []) {
     if (!m) return;
     const text = m.text || "";
@@ -315,6 +316,7 @@ function main() {
       payload: { type: "message", role: m.type, content: [{ type: blockType, text }] },
     }));
     stats.windowMsg++;
+    originals?.add('recent',m.timestamp,m.type,text);
     // 附属 function_call 链
     for (const callId of extraCallIds) {
       const fc = callIdToMsg[callId];
@@ -360,6 +362,7 @@ function main() {
           payload: { type: "message", role: entry.type, content: [{ type: blockType, text: cleanText }] },
         }));
         stats.windowMsg++;
+        originals?.add('retain',entry.timestamp,entry.type,cleanText);
         retainedMessages++;
       }
       const dayNonRetain = selectedPreWindow.filter(f => f.date === date && !retainIds.has(f.id));
@@ -420,6 +423,7 @@ function main() {
     console.log(`  Memory blocks: ${stats.memoryBlock} | Recent window messages: ${Math.max(0, stats.windowMsg - retainedMessages)} | Function calls: ${stats.functionCall} | System dropped: ${stats.systemDropped}`);
     console.log(`  Retained messages: ${retainedMessages}`);
   } else {
+    originals?.report();
     console.log(`\n[codex-rebuild] ====== DRY RUN ======`);
     console.log(`  Window: ${windowDays} days (since ${cutoffDate})`);
     console.log(`  Original: ${totalOriginal} lines → Output: ${totalOutput} lines`);

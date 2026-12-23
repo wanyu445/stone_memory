@@ -83,6 +83,8 @@ if (!cmd || cmd === "--help" || cmd === "-h") {
   stmem web lan enable|disable|status [--json]    开关有登录保护的局域网访问
   stmem supervisor start|stop|restart|status     管理唯一 watcher supervisor
   stmem db [status|migrate|migrate-all|export] [--memory <id>]  数据库管理
+  stmem gateway <action> --memory <id> [--batch-file <json>] [--apply]  通用记忆投递（status、preview、pack、settings 等）
+  stmem adapter <id> <action> --memory <id> [--batch-file <json>] [--apply]  内置网关适配器
 
 记忆体命令默认取第一个已配置 memoryId；兼容期仍接受同值的 --thread。
 
@@ -91,6 +93,15 @@ if (!cmd || cmd === "--help" || cmd === "-h") {
 }
 
 switch (cmd) {
+  case "gateway":
+    try { console.log(JSON.stringify(require(path.join(SCRIPTS, "stmem-gateway")).run(process.argv.slice(3)))); }
+    catch (error) { console.error("[gateway] error: " + error.message); process.exitCode = 1; }
+    break;
+  case "adapter":
+    require(path.join(SCRIPTS, "stmem-adapter")).run(process.argv.slice(3)).catch(error => {
+      console.error("[adapter] error: " + error.message); process.exitCode = 1;
+    });
+    break;
   case "api-profile":
     require(path.join(SCRIPTS, "stmem-api-profile"));
     break;

@@ -71,20 +71,21 @@ function previewConversationImportRevert(store, batchId) {
 }
 
 function revertConversationImport(store, batchId) {
-  const preview = previewConversationImportRevert(store, batchId);
-  if (preview.status === "reverted") return { changed: false, ...preview };
-  if (preview.protectedDates.length) {
-    throw new Error(`这些日期在导入后已挖掘或正在挖掘，不能安全撤回：${preview.protectedDates.join("、")}`);
-  }
-  const revertedAt = new Date().toISOString();
-  const removed = store.db.transaction(() => {
-    const result = store.db.prepare("DELETE FROM messages WHERE thread_id=? AND import_batch_id=?")
+  // 先获取共享数据库写锁，再核对保护日期；不能使用预览时的旧快照。
+  return store.db.transaction(() => {
+    const preview = previewConversationImportRevert(store, batchId);
+    if (preview.status === "reverted") return { ...preview, changed: false, removed: 0 };
+    if (!preview.reversible) {
+      throw new Error(`这些日期在导入后已挖掘或正在挖掘，不能安全撤回：${preview.protectedDates.join("、")}`);
+    }
+    const revertedAt = new Date().toISOString();
+    const { changes: removed } = store.db.prepare("DELETE FROM messages WHERE thread_id=? AND import_batch_id=?")
       .run(store.threadId, batchId);
-    store.db.prepare("UPDATE conversation_import_batches SET status='reverted',reverted_at=? WHERE id=? AND thread_id=?")
+    const updated = store.db.prepare("UPDATE conversation_import_batches SET status='reverted',reverted_at=? WHERE id=? AND thread_id=? AND status='applied'")
       .run(revertedAt, batchId, store.threadId);
-    return result.changes;
-  })();
-  return { changed: removed > 0, batchId, removed, revertedAt, note: preview.note };
+    if (updated.changes !== 1) throw new Error("导入批次状态已变化");
+    return { changed: removed > 0, batchId, removed, revertedAt, note: preview.note };
+  }).immediate();
 }
 
 module.exports = { sourceFingerprint, newBatchId, recordConversationImport, listConversationImports, previewConversationImportRevert, revertConversationImport };

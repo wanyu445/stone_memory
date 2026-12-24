@@ -512,12 +512,15 @@ function importStep() {
   renderImports();
 }
 
-async function uploadFiles(files) {
+async function uploadFiles(files, target) {
+  if (!target) return showToast("请先创建记忆体，再从对话数据管理导入文件", "error");
   for (const file of [...files]) {
+    if (state.imports !== target.items) return;
     showToast(`正在识别 ${file.name}…`);
     try {
-      const data = await api("/api/imports/preview", { method: "POST", headers: { "x-file-name": encodeURIComponent(file.name) }, body: file });
-      state.imports.push(data); renderImports(); showToast(`${file.name} 识别完成`);
+      const data = await api(`${target.base}/preview`, { method: "POST", headers: { ...target.headers, "x-file-name": encodeURIComponent(file.name) }, body: file });
+      if (state.imports !== target.items) return;
+      state.imports.push({ ...data, target }); renderImports(); showToast(`${file.name} 识别完成`);
     } catch (error) { showToast(error.message, "error"); }
   }
 }
@@ -537,7 +540,11 @@ function previewTable(item) {
 }
 
 async function loadImportPage(index, page) {
-  try { state.imports[index] = await api(`/api/imports/${state.imports[index].token}?page=${page}`); renderImports(); }
+  const { target, token } = state.imports[index];
+  try {
+    const data = await api(`${target.base}/page?page=${page}`, { headers: { ...target.headers, "X-Import-Token": token } });
+    if (state.imports === target.items) { state.imports[index] = { ...data, target }; renderImports(); }
+  }
   catch (error) { showToast(error.message, "error"); }
 }
 
@@ -1207,7 +1214,9 @@ function renderConversationImport(library) {
   const main=document.querySelector("#workspace-main");
   main.innerHTML=`<div class="dashboard-head"><div><p class="eyebrow">对话维护</p><h1>对话数据管理</h1><p class="lead">查看导入历史、补导来源文件，或在安全条件满足时撤回某次导入。重导只补新内容，不会替换或删除已有对话。</p></div><button class="ghost" id="back-maintenance">返回记忆</button></div><section class="section-card"><h2>已入库概览</h2><div id="import-inventory" class="import-list"><div class="empty">正在读取对话数据…</div></div></section><section class="section-card"><h2>导入或补充数据</h2><p class="lead">支持 Claude Code、Claude.ai、Codex、ChatGPT 官方导出、通用 JSON/JSONL 和 SQLite。确认预览后通过正式导入命令写入。</p><div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="上传对话文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 002 2h10a2 2 0 002-2v-4"/></svg><strong>把文件拖到这里</strong><p>或者点击打开文件资源管理器</p><button class="secondary" type="button">选择文件</button><input id="file-input" type="file" accept=".json,.jsonl,.db,.sqlite,.sqlite3" multiple hidden></div><div class="import-list" id="import-list"></div><div class="wizard-actions"><span></span><button class="primary" id="apply-import" disabled>导入当前记忆体</button></div></section>`;
   const input=main.querySelector("#file-input"),zone=main.querySelector("#dropzone"),apply=main.querySelector("#apply-import");
-  const receive=async files=>{await uploadFiles(files);apply.disabled=!state.imports.length;apply.textContent=state.imports.length?`导入 ${state.imports.length} 个文件`:"导入当前记忆体";};
+  const session = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+  const target = { items: state.imports, base: `/api/libraries/${encodeURIComponent(library.memoryId || library.threadId)}/imports`, headers: { "X-Import-Session": session } };
+  const receive=async files=>{await uploadFiles(files,target);apply.disabled=!state.imports.length;apply.textContent=state.imports.length?`导入 ${state.imports.length} 个文件`:"导入当前记忆体";};
   zone.onclick=event=>{if(event.target.tagName!=="INPUT")input.click();};
   zone.onkeydown=event=>{if(["Enter"," "].includes(event.key)){event.preventDefault();input.click();}};
   zone.ondragover=event=>{event.preventDefault();zone.classList.add("dragging");};
@@ -1219,9 +1228,12 @@ function renderConversationImport(library) {
   apply.onclick=async()=>{
     apply.disabled=true;apply.textContent="正在导入…";
     try{
-      const result=await api(`/api/libraries/${encodeURIComponent(library.threadId)}/imports`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({importTokens:state.imports.map(item=>item.token)})});
-      state.imports=[];showToast(`已提交 ${result.files} 个文件；导入前后重复消息会自动去重`);renderConversationImport(library);
-    }catch(error){showToast(error.message,"error");apply.disabled=false;apply.textContent=`导入 ${state.imports.length} 个文件`;}
+      const result=await api(target.base,{method:"POST",headers:{...target.headers,"content-type":"application/json"},body:JSON.stringify({importTokens:target.items.map(item=>item.token)})});
+      if (state.imports !== target.items || !apply.isConnected) return;
+      const partial = result.files !== target.items.length;
+      showToast(`已提交 ${result.files} 个文件；${partial ? '其余文件未核实，请核对历史，勿重复导入' : '导入前后重复消息会自动去重'}`);
+      renderConversationImport(library);
+    }catch(error){if (apply.isConnected) { showToast("提交结果未核实，请检查历史，勿重复导入", "error");renderConversationImport(library); }}
   };
   renderImports();
 }

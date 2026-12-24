@@ -13,7 +13,7 @@ const BUNDLED_PROMPT_DIRECTORY = path.join(__dirname, "..", "developer-modules",
 // 前端「织梦秘典」六项 → 正式 Prompt 文件名的映射。
 const PROMPT_KEYS = Object.freeze(["common-core", ...DREAM_TYPE_ORDER]);
 
-const SUBCOMMANDS = new Set(["preferences", "pin", "unpin", "guard", "multiplier", "nsfw", "prompt"]);
+const SUBCOMMANDS = new Set(["policy", "preferences", "pin", "unpin", "guard", "multiplier", "nsfw", "prompt"]);
 
 function runDreamCommand(args = process.argv.slice(2), {
   serviceFactory = () => new DreamService(),
@@ -42,6 +42,22 @@ function runDreamConfigCommand(args, { preferencesFactory, writeLine }) {
   const threadId = resolveMemoryArg(args, { allowDefault: false });
   const preferences = preferencesFactory();
 
+  if (sub === "policy") {
+    const apply = args.includes("--apply");
+    if (apply === args.includes("--validate")) throw Error("dream policy requires --validate or --apply");
+    const input = JSON.parse(fs.readFileSync(requiredOption(args, "--batch-file"), "utf8"));
+    const result = require("../src/services/dream-settings-plan").change(preferences, threadId, input, apply);
+    writeLine(JSON.stringify(result));
+    return result;
+  }
+  // 兼容单项命令也走同一把锁，避免与批量更新、消费牵引互相覆盖。
+  if (sub !== "preferences" && (sub !== "prompt" || args.includes("--set") || args.includes("--reset"))) {
+    return preferences.withLock(threadId, () => execute(args, { preferences, threadId, sub, writeLine }));
+  }
+  return execute(args, { preferences, threadId, sub, writeLine });
+}
+
+function execute(args, { preferences, threadId, sub, writeLine }) {
   switch (sub) {
     case "preferences": {
       const summary = preferencesSummary(threadId, preferences);
@@ -139,6 +155,7 @@ function preferencesSummary(threadId, preferences) {
   }
   return {
     threadId,
+    revision: require("../src/services/dream-settings-plan").revision(prefs),
     nsfwEnabled: prefs.nsfwEnabled,
     multipliers: prefs.multipliers,
     excludedTypes: prefs.excludedTypes,

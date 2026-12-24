@@ -1592,49 +1592,18 @@ async function handleApi(req, res, url, { isRemote = false } = {}) {
         job: dreamJobs.get(threadId) || null,
       });
     }
-    if (req.method === "POST" && dreamMatch[2] === "generate") {
-      const body = await readJson(req);
-      const date = String(body.date || "").trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("请选择已经完成记忆挖掘的日期");
-      const reader = new DreamReader();
-      if (!reader.eligibleDates(threadId).includes(date)) {
-        throw new Error(`${date} 尚未完成记忆挖掘，不能用于织梦`);
-      }
-      const active = dreamJobs.get(threadId);
-      if (active?.status === "running") return json(res, 202, { success: true, job: active });
-      const job = { threadId, date, status: "running", startedAt: new Date().toISOString(), completedAt: null, error: null };
-      dreamJobs.set(threadId, job);
-      runStmemAsync(["dream", "--thread", threadId, "--date", date], { maxOutput: 20_000 })
-        .then(output => {
-          job.status = "completed";
-          job.result = JSON.parse(output);
-          job.completedAt = new Date().toISOString();
-        })
-        .catch(error => {
-          job.status = "failed";
-          job.error = error.message;
-          job.completedAt = new Date().toISOString();
-        });
-      return json(res, 202, { success: true, job });
+    if (req.method === "POST" && dreamMatch[2]) {
+      return require("./routes/dream-commands").generate(req, res, threadId, { readJson, json, runStmemAsync, dreamJobs });
     }
+  }
+  const dreamPolicyRoute = url.pathname.match(/^\/api\/libraries\/([^/]+)\/dreams\/policy$/);
+  if (dreamPolicyRoute && req.method === "PUT") {
+    return require("./routes/dream-commands").policy(req, res, decodeURIComponent(dreamPolicyRoute[1]), { readJson, json, publicThreadSettings, runStmemAsync });
   }
 
   const dreamPreviewMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/dreams\/policy-preview$/);
   if (dreamPreviewMatch && req.method === "POST") {
-    const threadId = decodeURIComponent(dreamPreviewMatch[1]);
-    publicThreadSettings(threadId);
-    const body = await readJson(req);
-    const prefs = new DreamPreferences().read(threadId);
-    try {
-      return json(res, 200, planDreamDistribution({
-        multipliers: body.multipliers || {},
-        excludedTypes: body.excludedTypes || [],
-        nsfwEnabled: prefs.nsfwEnabled,
-      }));
-    } catch (error) {
-      if (error.code === "DREAM_NO_CANDIDATE") return json(res, 200, { valid: false, error: error.message });
-      throw error;
-    }
+    return require("./routes/dream-commands").preview(req, res, decodeURIComponent(dreamPreviewMatch[1]), { readJson, json, publicThreadSettings });
   }
 
   const dreamSettingsMatch = url.pathname.match(/^\/api\/libraries\/([^/]+)\/dreams\/(preferences|pin|guard|multiplier|nsfw|prompt)$/);

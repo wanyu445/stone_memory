@@ -56,7 +56,13 @@ test('CLI 校验及应用均不启动进程；独立保留织梦、插件、压�
   set(a,'miner','off','--apply');assert.equal(overview(a).enabled,false);
   assert.deepEqual([CONFIG_PATH,file(a,'memory.json'),file(b)].map(read),snapshot);
   assert.equal(fs.existsSync(pidFile),false);
-  assert.throws(()=>set(a,'dream','on','--apply'));
+  assert.equal(set(a,'dream','on').applied,false);
+  assert.equal(overview(a).modules.dream,false);
+  set(a,'dream','on','--apply');assert.equal(overview(a).modules.dream,true);
+  assert.equal(overview(a).enabled,true);assert.equal(overview(b).modules.dream,false);
+  set(a,'dream','off','--apply');assert.equal(overview(a).enabled,false);
+  assert.equal(fs.existsSync(pidFile),false);
+  assert.throws(()=>set(a,'unknown','on','--apply'));
 });
 test('隔离 HTTP → CLI → 唯一 supervisor → worker：拒绝跨库和伪造、崩溃恢复、停机不留孤儿',async t=>{
   const a=memory(),b=memory(),draft=memory(false);
@@ -70,7 +76,7 @@ test('隔离 HTTP → CLI → 唯一 supervisor → worker：拒绝跨库和伪�
   }
   const on={module:'archive',enabled:true};
   await request(draft,on,409);await request('missing',on,404);await request(null,on,405);
-  for(const extra of [{module:'dream'},{enabled:'false'},{memoryId:b},{apiProfile:'fixture'},{watcherEnabled:true}]) await request(a,{...on,...extra},400);
+  for(const extra of [{module:'unknown'},{enabled:'false'},{memoryId:b},{apiProfile:'fixture'},{watcherEnabled:true}]) await request(a,{...on,...extra},400);
   assert.equal((await request()).supervisor.running,false);assert.equal(fs.existsSync(pidFile),false);
   fs.writeFileSync(pidFile,String(process.pid));
   fs.writeFileSync(file(a,'watcher-state.json'),JSON.stringify({pid:process.pid,status:'running',threadId:a}));
@@ -80,8 +86,13 @@ test('隔离 HTTP → CLI → 唯一 supervisor → worker：拒绝跨库和伪�
   const pid=Number(read(pidFile));
   await wait(()=>overview(a).running && fs.existsSync(file(a,'.watcher.lock/owner.json')));
   assert.equal((await request()).supervisor.running,true);
-  assert.deepEqual((await request(a)).modules,{archive:true,miner:false,compression:false});
+  assert.deepEqual((await request(a)).modules,{archive:true,miner:false,compression:false,dream:false});
   assert.equal((await request(a,on)).supervisorStarted,false);assert.equal(Number(read(pidFile)),pid);
+  await request(a,{module:'dream',enabled:true});
+  assert.deepEqual((await request(a)).modules,{archive:true,miner:false,compression:false,dream:true});
+  assert.equal((await request(b)).modules.dream,false);
+  await request(a,{module:'dream',enabled:false});
+  assert.equal((await request(a)).enabled,true);
   const state=file(a,'watcher-state.json'),first=load(state).pid;
   fs.writeFileSync(file(b,'watcher-state.json'),JSON.stringify({threadId:b,status:'running',pid:first}));
   assert.equal((await request(b)).running,false);
@@ -103,7 +114,7 @@ test('同库并发单项不会覆盖；已保存但启动失败保持可回读',
   const id=memory();
   const run=require('node:util').promisify(require('node:child_process').execFile);
   await Promise.all(['archive','miner','compression'].map(key=>run(process.execPath,[path.resolve(__dirname,'../bin/stmem'),'watcher','set','--memory',id,'--'+key,'on','--auto-worker','--apply'])));
-  assert.deepEqual(overview(id).modules,{archive:true,miner:true,compression:true});
+  assert.deepEqual(overview(id).modules,{archive:true,miner:true,compression:true,dream:false});
   assert.equal(fs.existsSync(pidFile),false);
   fs.mkdirSync(pidFile);
   const server=await startWebServer({port:0});t.after(()=>server.close());
@@ -113,5 +124,5 @@ test('同库并发单项不会覆盖；已保存但启动失败保持可回读',
   assert.deepEqual(await response.json(),{applied:true,memoryId:id,startFailed:true});
   const actual=await (await fetch(url)).json();
   assert.equal(actual.running,false);assert.equal(actual.enabled,true);
-  assert.deepEqual(actual.modules,{archive:true,miner:false,compression:true});
+  assert.deepEqual(actual.modules,{archive:true,miner:false,compression:true,dream:false});
 });

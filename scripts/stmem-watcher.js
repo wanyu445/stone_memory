@@ -82,7 +82,7 @@ if (subcmd === "set" && args.includes("--auto-worker")) {
   const [, flag, id, key, value, mode, apply] = args;
   if (flag !== "--memory" || !key?.startsWith("--") || mode !== "--auto-worker" ||
       !(args.length === 6 || (args.length === 7 && apply === "--apply"))) {
-    throw new Error("用法：stmem watcher set --memory ID --archive|--miner|--compression on|off --auto-worker [--apply]");
+    throw new Error("用法：stmem watcher set --memory ID --archive|--miner|--compression|--dream on|off --auto-worker [--apply]");
   }
   console.log(JSON.stringify(require("../src/services/automation").change(id, key.slice(2), parseOnOff(value,key), !!apply)));
   return;

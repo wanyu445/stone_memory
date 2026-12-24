@@ -11,7 +11,7 @@ const { writeJson } = require('./memory-setup');
 
 const root = path.dirname(CONFIG_PATH);
 const pidFile = path.join(root, 'watcher.pid');
-const allowed = ['archive','miner','compression'];
+const allowed = ['archive','miner','compression','dream'];
 const fail = code => { throw Object.assign(new Error(code), {code}); };
 function json(file) {
   if (!fs.lstatSync(file).isFile()) fail('AUTOMATION_INVALID');
@@ -53,7 +53,7 @@ function worker(id,cfg,supervised) {
   const {ctx,entry,readOnly} = resolve(id,cfg);
   const enabled = watcherEnabled(entry);
   const actions = watcherActions(entry);
-  const modules = {archive:actions.sync,miner:actions.mine,compression:actions.compact};
+  const modules = {archive:actions.sync,miner:actions.mine,compression:actions.compact,dream:actions.dream};
   let state;
   try { state = json(path.join(ctx.root,'watcher-state.json')); } catch { state = {}; }
   // 防止遗留 PID、其他库的 worker、已经退出的进程被报告为运行中。
@@ -79,7 +79,7 @@ function change(id,module,enabled,apply=false) {
     const {entry,readOnly,watcher,file}=resolve(id,registry());
     if (readOnly) fail('AUTOMATION_READ_ONLY');
     watcher.modules[module]=enabled;
-    // 织梦和开发者插件仍可独立要求 worker，即使页面三项全关。
+    // 任一内置模块或开发者插件都可独立要求 worker。
     watcher.enabled=Object.values(watcherActions(entry)).some(Boolean)||developerWatcherEnabled(entry);
     if (apply) writeJson(file,{...watcher,updatedAt:new Date().toISOString()});
     return {applied:apply,memoryId:id};

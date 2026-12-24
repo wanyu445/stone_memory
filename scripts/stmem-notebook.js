@@ -11,11 +11,14 @@ function runNotebookCommand(args = process.argv.slice(2), {
   const action = String(args[0] || "status");
   const threadId = resolveMemoryArg(args, { allowDefault: false });
   const batch = readBatch(args);
+  if ("threadId" in batch || "memoryId" in batch) throw new Error("notebook target must be specified by --memory");
+  if (args.includes("--validate") && action !== "topic-update") throw new Error("--validate requires topic-update");
   const service = serviceFactory();
   let result;
   if (action === "status") result = service.status({ threadId });
   else if (action === "topic-create") result = service.createTopic({ threadId, ...batch });
-  else if (action === "topic-update") result = service.updateTopic({ threadId, ...batch });
+  else if (action === "topic-update") result = args.includes("--validate")
+    ? service.validateTopic({ ...batch, threadId }) : service.updateTopic({ ...batch, threadId });
   else if (action === "write") result = service.write({ threadId, ...batch });
   else if (action === "asset-import") result = service.importAsset({ threadId, ...batch });
   else if (action === "query") result = service.query({

@@ -75,22 +75,36 @@ class NotebookStore {
     return this.getTopic(id);
   }
 
-  updateTopic({ topicId, name, description, visibility, archived, coverPath, kind, presentation, isDefault }) {
+  // 在读取版本前获取写锁，避免并发写入覆盖主题元数据或正文文件。
+  updateTopic(input) {
+    return this.db.transaction(() => this.applyTopic(input)).immediate();
+  }
+
+  validateTopic(input) {
+    return this.applyTopic(input, true);
+  }
+
+  applyTopic({ topicId, name, description, visibility, archived, coverPath, kind, presentation, isDefault, expectedUpdatedAt }, validateOnly = false) {
     const current = this.getTopic(topicId);
     if (!current) throw new Error(`notebook topic not found: ${topicId}`);
+    // 旧客户端只支持预设；新资源引用必须带上读取主题时的版本。
+    if ((expectedUpdatedAt !== undefined || String(coverPath).startsWith("asset:")) && expectedUpdatedAt !== current.updatedAt) {
+      throw Object.assign(new Error("notebook topic revision conflict"), { code: "NOTEBOOK_REVISION_CONFLICT" });
+    }
     const next = {
       name: name === undefined ? current.name : requiredText(name, "topic name"),
       description: description === undefined ? current.description : singleLine(description),
-      coverPath: coverPath === undefined ? current.coverPath : normalizeCoverPath(coverPath),
+      coverPath: coverPath === undefined ? current.coverPath : this.validateCover(current.id, coverPath),
       kind: kind === undefined ? current.kind : normalizeTopicKind(kind),
       presentation: presentation === undefined ? current.presentation : normalizePresentation(presentation),
       visibility: visibility === undefined ? current.visibility : assertVisibility(visibility),
       archived: archived === undefined ? current.isArchived : Boolean(archived),
       isDefault: isDefault === undefined ? current.isDefault : Boolean(isDefault),
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString(),
     };
     const previousDefault = next.isDefault ? this.getDefaultTopic() : null;
     if (next.archived && next.isDefault) throw new Error("default notebook topic cannot be archived; clear the default or choose another topic first");
+    if (validateOnly) return { valid: true, topicId: current.id, expectedUpdatedAt: current.updatedAt, coverPath: next.coverPath };
     this.db.transaction(() => {
       if (next.isDefault) this.db.prepare("UPDATE notebook_topics SET is_default=0 WHERE thread_id=?").run(this.threadId);
       this.db.prepare(`UPDATE notebook_topics SET name=?,description=?,cover_path=?,kind=?,presentation_json=?,visibility=?,is_archived=?,is_default=?,updated_at=?
@@ -104,14 +118,32 @@ class NotebookStore {
     return this.getTopic(current.id);
   }
 
+  validateCover(topicId, coverPath) {
+    if (!String(coverPath).startsWith("asset:")) return normalizeCoverPath(coverPath);
+    const match = /^asset:([\p{L}\p{N}-]+-([0-9a-f]{10})\.(png|jpg|webp))$/u.exec(coverPath);
+    if (!match) throw new Error("invalid notebook cover reference");
+    const asset = this.readAsset(topicId, match[1]);
+    if (!asset) throw new Error("notebook cover asset not found");
+    const bytes = fs.readFileSync(asset.absolutePath);
+    if (!imageSignatureMatches(bytes, `.${match[3]}`) || !crypto.createHash("sha256").update(bytes).digest("hex").startsWith(match[2])) {
+      throw new Error("invalid notebook cover content");
+    }
+    return coverPath;
+  }
+
   getTopic(topicId) {
+    if (!this.db) return null;
     const row = this.db.prepare(`SELECT id,name,slug,description,cover_path AS coverPath,kind,presentation_json AS presentationJson,
       visibility,is_archived AS isArchived,is_default AS isDefault,created_at AS createdAt,updated_at AS updatedAt
       FROM notebook_topics WHERE id=? AND thread_id=?`).get(requiredSegment(topicId, "topicId"), this.threadId);
     return row ? normalizeTopicRow(row) : null;
   }
 
-  writeEntry({ noteId, topicId, title, body, tags = [], metadata, visibility = "visible", expectedRevision }) {
+  writeEntry(input) {
+    return this.db.transaction(() => this.applyEntry(input)).immediate();
+  }
+
+  applyEntry({ noteId, topicId, title, body, tags = [], metadata, visibility = "visible", expectedRevision }) {
     const normalizedBody = requiredText(body, "note body");
     const normalizedTitle = requiredText(title, "note title");
     const normalizedVisibility = assertVisibility(visibility);
@@ -242,6 +274,7 @@ class NotebookStore {
   }
 
   listEntries({ topicId, includeBody = false } = {}) {
+    if (!this.db) return [];
     const rows = this.db.prepare(`SELECT e.*,t.name AS topic_name FROM notebook_entries e
       JOIN notebook_topics t ON t.id=e.topic_id WHERE e.thread_id=? AND e.topic_id=?
       ORDER BY e.updated_at DESC`).all(this.threadId, requiredSegment(topicId, "topicId"));
@@ -294,6 +327,7 @@ class NotebookStore {
     try { fs.writeFileSync(absolutePath, buffer, { flag: "wx", mode: 0o600 }); }
     catch (error) {
       if (error.code !== "EEXIST") throw error;
+      if (!fs.lstatSync(absolutePath).isFile() || !fs.readFileSync(absolutePath).equals(buffer)) throw new Error("notebook asset content conflict");
       deduplicated = true;
     }
     const safeAlt = singleLine(altText).replace(/[\[\]]/g, "").slice(0, 180) || "笔记图片";
@@ -373,6 +407,12 @@ class NotebookStore {
     const target = path.resolve(this.root, String(relativePath || ""));
     const prefix = `${this.root}${path.sep}`;
     if (target !== this.root && !target.startsWith(prefix)) throw new Error("notebook path escaped root");
+    // 不能通过主题、资源子目录或文件上的符号链接越过当前记忆体。
+    let current = this.root;
+    for (const segment of ["", ...path.relative(this.root, target).split(path.sep)]) {
+      current = path.join(current, segment);
+      if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("unsafe notebook path");
+    }
     return target;
   }
 }

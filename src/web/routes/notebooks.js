@@ -16,6 +16,18 @@ async function handleNotebooks(req, res, url) {
     publicThreadSettings(threadId);
     const parts = String(notebookMatch[2] || "").split("/").filter(Boolean).map(decodeURIComponent);
     const service = new NotebookService();
+    // CLI 在事务内做最终判断；旧适配器不转发 CLI 错误码，仅在失败后只读核实冲突。
+    function update(action, input) {
+      try {
+        return json(res, 200, runStmemBatch(["notebook", action, "--memory", threadId], input));
+      } catch (error) {
+        const conflict = action === "topic-update"
+          ? input.expectedUpdatedAt !== undefined && service.status({ threadId }).topics.find(t => t.id === input.topicId)?.updatedAt !== input.expectedUpdatedAt
+          : input.expectedRevision !== undefined && service.read({ threadId, noteId: input.noteId })?.revision !== input.expectedRevision;
+        if (conflict) return json(res, 409, { code: "NOTEBOOK_REVISION_CONFLICT", error: "笔记或主题已更新，请重新核对" });
+        throw error;
+      }
+    }
     if (req.method === "GET" && parts.length === 0) {
       return json(res, 200, service.status({ threadId }));
     }
@@ -46,11 +58,12 @@ async function handleNotebooks(req, res, url) {
         fs.rmSync(directory, { recursive: true, force: true });
       }
     }
-    if (req.method === "PATCH" && parts[0] === "topics" && parts[1]) {
+    if (req.method === "PATCH" && parts[0] === "topics" && parts.length === 2) {
       const body = await readJson(req);
-      return json(res, 200, runStmemBatch(["notebook", "topic-update", "--thread", threadId], {
-        ...body, topicId: parts[1],
-      }));
+      if (String(body.coverPath).startsWith("asset:") && !body.expectedUpdatedAt) {
+        return json(res, 422, { error: "请提供笔记本版本" });
+      }
+      return update("topic-update", { ...body, topicId: parts[1] });
     }
     if (req.method === "GET" && parts[0] === "topics" && parts[1] && parts[2] === "entries") {
       return json(res, 200, service.list({ threadId, topicId: parts[1], includeBody: false }));
@@ -69,21 +82,19 @@ async function handleNotebooks(req, res, url) {
       if (!visibility) throw new Error("笔记展示状态必须是 visible 或 sealed");
       const current = service.read({ threadId, noteId: parts[1] });
       if (!current) return json(res, 404, { found: false, noteId: parts[1] });
-      return json(res, 200, runStmemBatch(["notebook", "write", "--thread", threadId], {
+      return update("write", {
         topicId: current.topicId,
         noteId: current.id,
         title: current.title,
         body: current.body,
         tags: current.tags,
         visibility,
-        expectedRevision: current.revision,
-      }));
+        expectedRevision: body.expectedRevision === undefined ? current.revision : body.expectedRevision,
+      });
     }
-    if (req.method === "PATCH" && parts[0] === "entries" && parts[1]) {
+    if (req.method === "PATCH" && parts[0] === "entries" && parts.length === 2) {
       const body = await readJson(req);
-      return json(res, 200, runStmemBatch(["notebook", "write", "--thread", threadId], {
-        ...body, noteId: parts[1],
-      }));
+      return update("write", { ...body, noteId: parts[1] });
     }
     if (req.method === "GET" && parts[0] === "search") {
       return json(res, 200, service.query({
@@ -93,7 +104,8 @@ async function handleNotebooks(req, res, url) {
         tags: String(url.searchParams.get("tags") || "").split(/[，,]/).map(value => value.trim()).filter(Boolean),
         limit: Number(url.searchParams.get("limit") || 20),
       }));
-     }
+    }
+    return json(res, 404, { found: false });
   }
   return NOT_HANDLED;
 }

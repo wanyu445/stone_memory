@@ -15,7 +15,8 @@ async function handleRules(req,res,url){
     const {rows,etag}=snapshot(memoryId);
     res.setHeader('ETag',etag);
     res.setHeader('X-Rule-Preconditions','collection-v1');
-    return json(res,200,{rows});
+    // 预览代理会过滤 ETag 等响应头，正文里带版本，页面才能继续走条件写。
+    return json(res,200,{rows,version:etag});
   }
   const action=!match[2]?(req.method==='POST'?'import':req.method==='PUT'?'update':null):
     match[3]?(req.method==='POST'?match[3]:null):req.method==='DELETE'?'delete':null;

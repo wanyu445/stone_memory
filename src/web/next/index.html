@@ -53,18 +53,18 @@ button{font:inherit;color:inherit}
 /* 章环：选中才盖上来，带一点盖歪的角度 */
 .nav-item .ni::after{
   content:"";position:absolute;inset:-2px;background:currentColor;
-  -webkit-mask:url("assets/seal-ring.webp?v=1798189145628") center/contain no-repeat;
-  mask:url("assets/seal-ring.webp?v=1798189145628") center/contain no-repeat;
+  -webkit-mask:url("assets/seal-ring.webp?v=1798195645893") center/contain no-repeat;
+  mask:url("assets/seal-ring.webp?v=1798195645893") center/contain no-repeat;
   opacity:0;transform:scale(.66) rotate(-11deg);
   transition:opacity .2s,transform .42s cubic-bezier(.2,.9,.2,1);
 }
 .nav-item.is-on .ni{transform:scale(1.1)}
 .nav-item.is-on .ni::before{opacity:1}
 .nav-item.is-on .ni::after{opacity:.9;transform:scale(1) rotate(-4deg)}
-.ni-home{--motif:url("assets/motif-mem.webp?v=1798189145628")}
-.ni-visual{--motif:url("assets/motif-ring.webp?v=1798189145628")}
-.ni-workshop{--motif:url("assets/motif-work.webp?v=1798189145628")}
-.ni-me{--motif:url("assets/motif-me.webp?v=1798189145628")}
+.ni-home{--motif:url("assets/motif-mem.webp?v=1798195645893")}
+.ni-visual{--motif:url("assets/motif-ring.webp?v=1798195645893")}
+.ni-workshop{--motif:url("assets/motif-work.webp?v=1798195645893")}
+.ni-me{--motif:url("assets/motif-me.webp?v=1798195645893")}
 .nav-item.is-on{color:var(--ink)}
 .nav-item.is-on span{font-weight:600}
 .nav-foot{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3)}
@@ -441,9 +441,9 @@ body[data-page="visual"] .page[data-page="visual"]{display:block}
 .textbtn:active{color:var(--ink)}
 
 </style>
-<link rel="stylesheet" href="v/theme.1798189145628.css">
-<link rel="stylesheet" href="v/strata.1798189145628.css">
-<link rel="stylesheet" href="v/app-shell.1798189145628.css">
+<link rel="stylesheet" href="v/theme.1798195645893.css">
+<link rel="stylesheet" href="v/strata.1798195645893.css">
+<link rel="stylesheet" href="v/app-shell.1798195645893.css">
 </head>
 <body data-page="home" data-dtab="overview" data-ui="paper" data-wallpaper="default">
 <div id="jsfail" hidden style="position:fixed;z-index:99;left:0;right:0;top:0;padding:10px 14px;background:var(--danger);color:var(--ink-inverse);font:13px/1.6 system-ui,sans-serif;text-align:center">页面脚本没有跑起来 —— 请强制重载（Ctrl/Cmd+Shift+R）后再看</div>
@@ -876,10 +876,10 @@ const MemoryStore = (() => {
   setWallMask(savedMask ?? 0);
 
 </script>
-<script src="v/api.1798189145628.js"></script>
-<script src="v/providers.1798189145628.js"></script>
-<script src="v/injection.1798189145628.js"></script>
-<script src="v/strata.1798189145628.js"></script>
-<script src="v/app-shell.1798189145628.js"></script>
+<script src="v/api.1798195645893.js"></script>
+<script src="v/providers.1798195645893.js"></script>
+<script src="v/injection.1798195645893.js"></script>
+<script src="v/strata.1798195645893.js"></script>
+<script src="v/app-shell.1798195645893.js"></script>
 </body>
 </html>

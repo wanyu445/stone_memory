@@ -13,12 +13,14 @@ function createRuleHTTP(route, send = fetch) {
     async list(id) {
       const res = await send(endpoint(id), options);
       if (!res.ok) throw Error('读取规则失败');
-      const {rows} = await res.json();
+      const {rows,version:bodyVersion} = await res.json();
       if (!Array.isArray(rows) || rows.some(r => !r || typeof r.name !== 'string' ||
           typeof r.content !== 'string' || typeof r.injected !== 'boolean') ||
           new Set(rows.map(r=>r.name)).size !== rows.length) throw Error('规则格式异常');
+      // 预览代理会过滤 ETag 等响应头；正文版本同样可作为条件写依据。
       const tag = res.headers.get('etag');
-      const version = res.headers.get('X-Rule-Preconditions') === 'collection-v1' && /^"[^"\r\n]+"$/.test(tag) ? tag : null;
+      const headerVersion = res.headers.get('X-Rule-Preconditions') === 'collection-v1' ? tag : null;
+      const version = [headerVersion, bodyVersion].find(v => /^"[^"\r\n]+"$/.test(v || '')) || null;
       return {version, rows:rows.map(r => ({id:r.name,title:r.name,text:r.content,enabled:r.injected}))};
     },
     async write(id, {action,name,content,version}) {

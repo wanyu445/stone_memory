@@ -46,7 +46,16 @@ test('正式库缺接口时不混入本机覆盖，预览也不能假成功',asy
 });
 test('条件版本与动作映射，冲突不是成功',async()=>{
   const port=http(()=>'/rules',async(url,o)=>{
-    if(!o.method)return Response.json({rows:[]},{headers:{etag:'"3"','x-rule-preconditions':'collection-v1'}});
+    if(!o.method)return Response.json({rows:[],version:'"3"'},{headers:{etag:'"3"','x-rule-preconditions':'collection-v1'}});
     assert.equal(o.headers['If-Match'],'"3"');assert.equal(o.method,'POST');assert.equal(o.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(o.body),{name:'新.md',content:'新'});return new Response(null,{status:412});
   });const f=make('A',port);await f.refresh();assert.equal((await f.submit({...intent,action:'import',name:'新.md'})).phase,'conflict');
+});
+test('代理过滤 ETag 后仍从正文取版本并提交条件写',async()=>{
+  let reads=0;
+  const port=http(()=>'/rules',async(url,o)=>{
+    if(!o.method)return Response.json({rows:[],version:++reads===1?'"4"':'"5"'});
+    assert.equal(o.headers['If-Match'],'"4"');assert.equal(o.method,'POST');return Response.json({success:true,etag:'"5"'});
+  });
+  const f=make('A',port);const first=await f.refresh();assert.equal(first.writable,true);
+  const saved=await f.submit({...intent,action:'import',name:'新.md',content:'新'});assert.equal(saved.phase,'ready');assert.equal(saved.revision,2);
 });

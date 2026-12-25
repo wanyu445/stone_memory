@@ -24,7 +24,8 @@ test('SM-10: conditional HTTP and concurrent CLI writes share one protected coll
     const res=await fetch(url(m));assert.equal(res.status,200);
     assert.equal(res.headers.get('x-rule-preconditions'),'collection-v1');
     const tag=res.headers.get('etag');assert.match(tag,/^"[0-9a-f]{64}"$/);
-    return {tag,rows:(await res.json()).rows};
+    const body=await res.json();assert.equal(body.version,tag);
+    return {tag,rows:body.rows};
   }
   const name='试点.md',suffix='/'+encodeURIComponent(name);
   async function write(method,tag,status,body,route='',filename=name){

@@ -51,11 +51,11 @@ function listLibraries() {
   const configured = listMemoryIds().flatMap(memoryId => {
     let context;
     try { context = getMemoryContext(memoryId); } catch { return []; }
-    let tc, threadId, bound, bindingCount, createdAt;
+    let tc, threadId, bound, bindingCount, createdAt, primary;
     if (context.layout === "memory-v1") {
       let bindings;
       try { bindings = readBindingConfig(memoryId); } catch { return []; }
-      const primary = bindings.bindings.find(item => item.id === bindings.primaryBindingId && item.enabled !== false);
+      primary = bindings.bindings.find(item => item.id === bindings.primaryBindingId && item.enabled !== false);
       const enabledBindings = bindings.bindings.filter(item => item.enabled !== false);
       const memory = context.memoryConfig || {};
       const settingsComplete = !!(String(memory.label || "").trim() && String(memory.ai || "").trim()

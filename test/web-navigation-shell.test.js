@@ -15,7 +15,8 @@ test("responsive navigation shell delegates to the stable frontend", () => {
   for (const action of ["home", "memory", "workshop", "me"]) {
     assert.match(html, new RegExp(`data-shell-action="${action}"`));
   }
-  assert.ok(html.indexOf("/app.js?v=49") < html.indexOf("/developer-kit/navigation-shell.js?v=3"));
+  assert.match(html, /\/app\.js\?v=60/);
+  assert.ok(html.indexOf("/app.js?v=60") < html.indexOf("/developer-kit/navigation-shell.js?v=3"));
   assert.match(html, /\/developer-kit\/navigation-shell\.css\?v=5/);
   assert.match(adapter, /MutationObserver/);
   assert.match(adapter, /data-view="\$\{view\}"/);
@@ -81,6 +82,10 @@ test("responsive navigation shell delegates to the stable frontend", () => {
   assert.match(managementOverview, /决定哪些对话、工具链成为挖掘摘要的素材，同时避免反复注入的内容污染摘要库/);
   assert.match(managementOverview, /手动生成多日摘要并审核/);
   assert.match(managementOverview, /renderMemorySection\(library,"rules"\)/);
+  const rulesFlow = app.match(/if\(section==="rules"\)[\s\S]*?return;\n  }/)?.[0] || "";
+  assert.match(rulesFlow, /withResponse:true/);
+  assert.match(rulesFlow, /headers\["If-Match"\]=ruleVersion/);
+  for (const method of ["POST", "PUT", "DELETE"]) assert.match(rulesFlow, new RegExp('method:"' + method + '"'));
   assert.match(managementOverview, /renderMemorySection\(library,"feelings"\)/);
   assert.match(managementOverview, /renderConversations\(library\)/);
   assert.match(managementOverview, /renderTimeline\(library\)/);

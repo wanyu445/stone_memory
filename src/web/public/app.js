@@ -180,7 +180,8 @@ function miningCalendarData(rows,page=1) {
 function conversationRole(role, library) { return role==="user"?(library.user||"用户"):role==="assistant"?(library.ai||"AI"):role; }
 function showToast(message, type = "") { toast.textContent = message; toast.className = `toast show ${type}`; clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.className = "toast", 3200); }
 async function api(url, options = {}) {
-  const request = { ...options };
+  const { withResponse = false, ...requestOptions } = options;
+  const request = { ...requestOptions };
   if (!request.method || String(request.method).toUpperCase() === "GET") request.cache = "no-store";
   const response = await fetch(url, request);
   const data = await response.json().catch(() => ({}));
@@ -190,7 +191,7 @@ async function api(url, options = {}) {
     error.status = response.status;
     throw error;
   }
-  return data;
+  return withResponse ? { data, response } : data;
 }
 
 function renderWebLogin(message = "", bootstrapPending = false) {
@@ -912,12 +913,20 @@ async function renderMemorySection(library, section, page=1, search="", category
   main.querySelector("#back-memory").onclick=()=>{if(section==="feelings"&&batch.active){showToast("请先结束多选，再离开摘要页面");return;}renderManagement(library);};
   const card=main.querySelector("#memory-content");
   if(section==="rules") {
-    const data=await api(`/api/libraries/${encodeURIComponent(library.threadId)}/rules`);
+    const rulesUrl=`/api/libraries/${encodeURIComponent(library.threadId)}/rules`;
+    const {data,response}=await api(rulesUrl,{withResponse:true});
+    // 规则写接口要求集合版本；旧版代理可能过滤响应头，因此同时接受正文版本。
+    const ruleVersion=response.headers.get("ETag")||data.version||"";
+    const withRuleVersion=options=>{
+      const headers={...(options.headers||{})};
+      if(ruleVersion)headers["If-Match"]=ruleVersion;
+      return {...options,headers};
+    };
     card.innerHTML=`<div class="memory-toolbar"><label class="secondary">导入 Markdown<input id="rule-upload" type="file" accept=".md,text/markdown" hidden></label></div>${data.rows.length?data.rows.map(row=>`<article class="rule-card"><div><strong>${escapeHtml(row.name)}</strong><span class="badge">${row.injected?"已注入":"已停用"}</span></div><textarea>${escapeHtml(row.content)}</textarea><div class="rule-actions"><button class="secondary" data-save="${escapeHtml(row.name)}">保存</button><button class="ghost" data-toggle="${escapeHtml(row.name)}" data-enabled="${row.injected}">${row.injected?"停止注入":"恢复注入"}</button><button class="danger-link" data-delete="${escapeHtml(row.name)}">删除</button></div></article>`).join(""):`<div class="empty">还没有规则文档。</div>`}`;
-    card.querySelector("#rule-upload").onchange=async e=>{const f=e.target.files[0];if(!f)return;await api(`/api/libraries/${encodeURIComponent(library.threadId)}/rules`,{method:"POST",headers:{"x-file-name":encodeURIComponent(f.name)},body:f});showToast("规则已导入");renderMemorySection(library,"rules");};
-    card.querySelectorAll("[data-save]").forEach(b=>b.onclick=async()=>{const name=b.dataset.save,content=b.closest("article").querySelector("textarea").value;await api(`/api/libraries/${encodeURIComponent(library.threadId)}/rules`,{method:"PUT",headers:{"x-file-name":encodeURIComponent(name)},body:content});showToast("规则已保存");});
-    card.querySelectorAll("[data-toggle]").forEach(b=>b.onclick=async()=>{await api(`/api/libraries/${encodeURIComponent(library.threadId)}/rules/${encodeURIComponent(b.dataset.toggle)}/${b.dataset.enabled==="true"?"disable":"enable"}`,{method:"POST"});renderMemorySection(library,"rules");});
-    card.querySelectorAll("[data-delete]").forEach(b=>b.onclick=async()=>{if(!confirm(`确认删除 ${b.dataset.delete}？`))return;await api(`/api/libraries/${encodeURIComponent(library.threadId)}/rules/${encodeURIComponent(b.dataset.delete)}`,{method:"DELETE"});renderMemorySection(library,"rules");});
+    card.querySelector("#rule-upload").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await api(rulesUrl,withRuleVersion({method:"POST",headers:{"x-file-name":encodeURIComponent(f.name)},body:f}));showToast("规则已导入");renderMemorySection(library,"rules");}catch(error){showToast(error.message,"error");}};
+    card.querySelectorAll("[data-save]").forEach(b=>b.onclick=async()=>{const name=b.dataset.save,content=b.closest("article").querySelector("textarea").value;try{await api(rulesUrl,withRuleVersion({method:"PUT",headers:{"x-file-name":encodeURIComponent(name)},body:content}));showToast("规则已保存");renderMemorySection(library,"rules");}catch(error){showToast(error.message,"error");}});
+    card.querySelectorAll("[data-toggle]").forEach(b=>b.onclick=async()=>{try{await api(`${rulesUrl}/${encodeURIComponent(b.dataset.toggle)}/${b.dataset.enabled==="true"?"disable":"enable"}`,withRuleVersion({method:"POST"}));renderMemorySection(library,"rules");}catch(error){showToast(error.message,"error");}});
+    card.querySelectorAll("[data-delete]").forEach(b=>b.onclick=async()=>{if(!confirm(`确认删除 ${b.dataset.delete}？`))return;try{await api(`${rulesUrl}/${encodeURIComponent(b.dataset.delete)}`,withRuleVersion({method:"DELETE"}));renderMemorySection(library,"rules");}catch(error){showToast(error.message,"error");}});
     return;
   }
   const params=new URLSearchParams({page:String(page),search,category,mode,importance,sort,date});if(retainAnchor)params.set("retainAnchor","1");if(eventAnchor)params.set("eventAnchor","1");

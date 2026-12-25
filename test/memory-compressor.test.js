@@ -77,7 +77,7 @@ test("applying compression preserves full content and switches injection to coar
   const now = new Date().toISOString();
   store.db.prepare(`INSERT INTO feelings
     (id,thread_id,source_date,event_time,order_key,content,importance,source,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`).run("f1", "thread", "2026-06-01", null, "1", "6月1日，完整叙事和感受。", 5, "manual", now, now);
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run("f1", "thread", "2026-06-01", null, "1", "6月1日，完整叙事和感受。", 5, "auto", now, now);
   assert.equal(store.applyCoarseSummaries([{ id: "f1", coarseSummary: "6月1日，晚上九点。她作出长期承诺，我很安心。", coreTerms: ["长期承诺"] }]), 1);
   const row = store.listFeelings()[0];
   assert.equal(row.content, "6月1日，完整叙事和感受。");

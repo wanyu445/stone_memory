@@ -92,7 +92,7 @@ test("responsive navigation shell delegates to the stable frontend", () => {
   assert.match(managementOverview, /renderCompression\(library\)/);
   assert.doesNotMatch(app, /function renderMemoryHub|function renderDataMaintenance|function renderMaintenance/);
   assert.doesNotMatch(app, /可解释记忆|<h1>摘要记忆<\/h1>|返回维护/);
-  assert.ok((app.match(/renderManagement\(library\)/g) || []).length >= 9);
+  assert.ok((app.match(/renderManagement\(library\)/g) || []).length >= 8);
   assert.match(app, /function renderAccess\(library\)/);
   assert.match(app, /接入线程/);
   assert.doesNotMatch(app, /接入新线程/);

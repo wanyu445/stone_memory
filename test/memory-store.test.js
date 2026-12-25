@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 const Database = require("better-sqlite3");
 const { MemoryStore } = require("../src/storage/memory-store");
+const { SCHEMA_VERSION } = require("../src/storage/database");
 
 function tempStore(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stmem-store-"));
@@ -97,7 +98,7 @@ test("schema migration preserves old rows and allows distinct messages at one ti
     ["user", "first"],
     ["assistant", "second"],
   ]);
-  assert.equal(store.db.prepare("SELECT MAX(version) version FROM schema_migrations").get().version, 15);
+  assert.equal(store.db.prepare("SELECT MAX(version) version FROM schema_migrations").get().version, SCHEMA_VERSION);
   const migratedMessage = store.db.prepare("SELECT binding_id,source_message_id,import_batch_id,source_occurred_at FROM messages WHERE text='first'").get();
   assert.deepEqual(migratedMessage, { binding_id: null, source_message_id: null, import_batch_id: null, source_occurred_at: null });
   assert.ok(store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='memory_bindings'").get());

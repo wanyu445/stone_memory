@@ -524,7 +524,7 @@ test("canonical developer modules are discovered without copying frontend code i
   const root = path.join(__dirname, "..", "developer-modules", "continuity-lab");
   assert.ok(fs.existsSync(path.join(root, "frontend", "index.html")));
   assert.equal(fs.existsSync(path.join(__dirname, "..", "src", "web", "public", "developer-modules", "continuity-lab")), false);
-  assert.equal(modules.length, 8);
+  assert.equal(modules.length, 9);
   assert.equal(modules.filter(module => module.entry === "/developer-modules/my-module/").length, 1);
   assert.equal(modules.find(module => module.id === "dream-lab").entry, "/developer-modules/dream-lab/");
   assert.equal(modules.find(module => module.id === "notebook-lab").entry, "/notebook-lab/");

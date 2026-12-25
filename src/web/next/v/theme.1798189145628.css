@@ -1,0 +1,378 @@
+/*
+主题怎么改：
+- 改通用字体、圆角、日历尺寸：改①基础刻度。
+- 改颜色、表面、边线、阴影：改②颜色与表面。
+- 改默认/玻璃的差异：只改③对应的 body[data-ui] token 块。
+- 改壁纸预设、照片遮罩或暗照片字色：改④壁纸与照片。
+- 新增皮肤的步骤见 AGENTS.md；组件样式放 app-shell.css / strata.css，不在组件文件里写皮肤补丁。
+*/
+
+/* ① 基础刻度：字体、圆角、日历尺寸 */
+:root{
+  --divider-width:.5px;
+  --calendar-tab-border:0;
+  --r-none:0;
+  --r-focus:6px;
+  --r-xxs:2px;
+  --r-indicator:3px;
+  --r-input:7px;
+  --r-chip:6px;
+  --r-chart-cap:3px 3px 0 0;
+  --r-chart-thin:1px 1px 0 0;
+  --r-xs:4px;
+  --r-sm:8px;
+  --r-md:12px;
+  --r-lg:16px;
+  --r-xl:20px;
+  --r-circle:50%;
+  --r-group:var(--r-lg);
+  --r-item:var(--r-md);
+  --r-calendar:var(--r-none);
+  --r-calendar-paper:5px 5px 24px 5px;
+  --calendar-max-width:344px;
+  --calendar-max-width-desktop:none;
+  --calendar-padding:0;
+  --calendar-padding-mobile:0;
+  --calendar-margin:0 auto 16px;
+  --calendar-margin-desktop:0;
+  --calendar-border:0;
+  --font-display:"Noto Serif SC",Georgia,"Songti SC",serif;
+  --font-text:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+  --font-section-weight:500;
+}
+
+/* ② 颜色与表面：颜色、表面、边线、阴影、玻璃材质 */
+:root{
+  --surface:#f3f3f3;
+  --surface-2:#fff;
+  --surface-white:#fff;
+  --surface-nav-rail-fallback:#f3f3f3;
+  --surface-3:#f5f5f5;
+  --surface-press:#eaeaea;
+  --surface-group:var(--surface-2);
+  --surface-row-hover:var(--surface-3);
+  --surface-row-press:var(--surface-press);
+  --surface-row-selected:rgba(42,37,31,.07);
+  --surface-segment:#ededed;
+  --surface-segment-selected:#fff;
+  --surface-chip:rgba(120,102,74,.07);
+  --surface-chip-selected:color-mix(in srgb,var(--accent-user) 15%,transparent);
+  --surface-chip-soft:rgba(120,102,74,.055);
+  --surface-input:#fff;
+  --surface-dialog:#fff;
+  --surface-toast:#3c4034;
+  --surface-menu:var(--surface-2);
+  --surface-field-hover:rgba(0,0,0,.04);
+  --surface-toggle-expanded:rgba(0,0,0,.06);
+  --surface-calendar:transparent;
+  --surface-calendar-tab:#eaeaea;
+  --surface-calendar-selected:var(--surface-2);
+  --surface-more:#fff;
+  --surface-select:#fff;
+  --surface-slider-track:rgba(42,37,31,.16);
+  --surface-slider-thumb:var(--surface-2);
+  --surface-upload:rgba(255,255,255,.5);
+  --surface-nav-dock:rgba(243,243,243,.94);
+  --surface-nav-rail:#f3f3f3;
+  --surface-nav-selected:rgba(0,0,0,.07);
+  --surface-summary:var(--surface-2);
+  --surface-strata-summary:#fff;
+  --surface-strata-note:#fff;
+  --surface-strata-dream:#fff;
+  --surface-strata-conversation:#fff;
+  --surface-strata-paper:#fff;
+  --surface-strata-calendar:#fcf9efc9;
+  --surface-event-marker:#fff;
+  --surface-avatar:#e6eadf;
+  --surface-toast-ink:#fffdf7;
+  --ink:#2a251f;
+  --ink-2:#6d6559;
+  --ink-3:#a2988a;
+  --ink-row-sub:#9c9285;
+  --ink-chevron:#cfc4b2;
+  --ink-avatar:#53694d;
+  --ink-status:#a5987b;
+  --ink-warning:#bb8a4e;
+  --ink-chevron-soft:#b6ac99;
+  --ink-section:var(--ink-3);
+  --ink-wall:var(--ink);
+  --ink-wall-muted:var(--ink-3);
+  --ink-stat:var(--ink-3);
+  --ink-icon:var(--ink);
+  --ink-strata:#39382f;
+  --icon-button:var(--accent);
+  --ink-signature:#b9ae9c;
+  --ink-tab:var(--ink-3);
+  --ink-tab-selected:var(--ink);
+  --ink-back:var(--ink-2);
+  --ink-shell-top-meta:var(--ink-3);
+  --ink-shell-scope:var(--ink-3);
+  --ink-shell-back:var(--ink-2);
+  --ink-empty:#b3a795;
+  --ink-strata-muted:#797568;
+  --ink-strata-chevron:#a99f8b;
+  --ink-calendar-muted:var(--ink-3);
+  --ink-inverse:#fff;
+  --warn:#9a6a2e;
+  --danger:#a3463e;
+  --accent-user:#221f1b;
+  --accent-default:#221f1b;
+  --accent:var(--accent-user);
+  --accent-soft:color-mix(in srgb,var(--accent-user) 11%,transparent);
+  --accent-strong:color-mix(in srgb,var(--accent-user) 82%,#000);
+  --accent-stone-green:#4c6b52;
+  --accent-ochre:#8a5a3b;
+  --accent-indigo:#3f4a6b;
+  --accent-red:#8b3a3a;
+  --accent-spectrum:conic-gradient(from 210deg,#b4544e,#b9924c,#5f8f5c,#4a7390,#7b5b93,#b4544e);
+  --line:#e5e5e5;
+  --line-soft:#e5e5e5;
+  --line-group:var(--line-soft);
+  --line-create:#b8ae97;
+  --line-field:#e5e5e5;
+  --line-dialog-backdrop:#27251e66;
+  --line-hair:var(--line);
+  --line-control:#e5e5e5;
+  --line-accent-dot:rgba(42,37,31,.14);
+  --line-event-marker:color-mix(in srgb,var(--accent-user) 55%,transparent);
+  --line-calendar:transparent;
+  --line-calendar-tab:transparent;
+  --line-more:#e5e5e5;
+  --line-nav-dock:#e5e5e5;
+  --line-nav-rail:#e5e5e5;
+  --line-strata-tab:#e5e5e5;
+  --line-strata-calendar:#e5e5e5;
+  --line-strata-foot:#e5e5e5;
+  --line-strata-note:#e5e5e5;
+  --line-strata-search:#e5e5e5;
+  --line-strata-select:#e5e5e5;
+  --line-summary:#e5e5e5;
+  --line-summary-row:var(--line-summary);
+  --line-summary-edge:rgba(255,255,255,.34);
+  --line-tabs:var(--line);
+  --line-slider-edge:rgba(42,37,31,.2);
+  --line-timeline:#e5e5e5;
+  --line-timeline-strong:#e5e5e5;
+  --line-plugin:#e5e5e5;
+  --group-border-width:0;
+  --sheet-rule:color-mix(in srgb,var(--ink) 21%,transparent);
+  --strata-summary-bg:none;
+  --strata-note-bg:none;
+  --strata-dream-bg:none;
+  --wp-filter:none;
+  --wp-before:linear-gradient(transparent,transparent);
+  --wp-after:none;
+  --shadow-card:0 1px 1px rgba(80,66,44,.02),0 6px 16px -14px rgba(80,66,44,.34);
+  --shadow-pop:0 20px 44px -28px rgba(60,50,35,.62);
+  --shadow-menu:var(--shadow-pop);
+  --shadow-toast:0 4px 18px #302c2120;
+  --shadow-dialog:0 18px 80px #201e2633;
+  --shadow-control:0 1px 2px rgba(80,66,44,.14),inset 0 0 0 1px rgba(255,255,255,.7);
+  --shadow-swatch:inset 0 0 0 1px rgba(255,255,255,.5),0 2px 8px -4px rgba(80,66,44,.5);
+  --shadow-swatch-on:inset 0 0 0 2px var(--accent),0 2px 8px -4px rgba(80,66,44,.5);
+  --shadow-slider:0 1px 2px rgba(60,50,35,.18);
+  --shadow-calendar:0 1px 2px #352a1605;
+  --shadow-strata-card:0 1px 2px #352a1605;
+  --shadow-calendar-paper:0 5px 14px #53452505;
+  --shadow-calendar-selected:0 1px 3px #30281c12;
+  --sum-border:0;
+  --text-halo-section:none;
+  --text-halo-title:none;
+  --text-halo-muted:none;
+  --text-halo-shell-top:none;
+  --text-halo-shell-back:none;
+  --text-halo-shell-stock:none;
+  --text-halo-shell-scope:none;
+  --glass-fill:rgba(255,252,246,.34);
+  --glass-fill-strong:rgba(255,253,248,.34);
+  --glass-edge:rgba(255,255,255,.40);
+  --glass-hair:rgba(120,102,74,.13);
+  --glass-filter:saturate(165%) blur(26px);
+  --glass-blur-default:34px;
+}
+
+/* ③ 两套皮肤：皮肤差异只覆盖 token；物理差异仅保留 backdrop-filter */
+/* 保留 paper 内部标识，兼容已有本机设置；显示名称为「默认」。 */
+body[data-ui="paper"]{
+  --group-border-width:0;
+  --surface:#f3f3f3;
+  --surface-2:#fff;
+  --surface-3:#f5f5f5;
+  --surface-press:#eaeaea;
+  --surface-group:#fff;
+  --sheet-rule:color-mix(in srgb,var(--ink) 21%,transparent);
+  --surface-row-hover:rgba(0,0,0,.04);
+  --surface-row-press:rgba(0,0,0,.08);
+  --surface-segment:#ededed;
+  --surface-segment-selected:#fff;
+  --surface-input:#fff;
+  --surface-dialog:#fff;
+  --surface-menu:#fff;
+  --surface-select:#fff;
+  --surface-more:#fff;
+  --surface-nav-rail:#f3f3f3;
+  --surface-nav-rail-fallback:#f3f3f3;
+  --surface-nav-dock:rgba(243,243,243,.94);
+  --surface-nav-selected:rgba(0,0,0,.07);
+  --surface-field-hover:rgba(0,0,0,.04);
+  --surface-toggle-expanded:rgba(0,0,0,.06);
+  --surface-calendar-tab:#eaeaea;
+  --surface-calendar-selected:#fff;
+  --surface-summary:#fff;
+  --surface-strata-summary:#fff;
+  --surface-strata-paper:#fff;
+  --surface-strata-note:#fff;
+  --surface-strata-dream:#fff;
+  --surface-strata-conversation:#fff;
+  --surface-event-marker:#fff;
+  --strata-summary-bg:none;
+  --strata-note-bg:none;
+  --strata-dream-bg:none;
+  --line:#e5e5e5;
+  --line-soft:#e5e5e5;
+  --line-hair:#e5e5e5;
+  --line-group:#e5e5e5;
+  --line-field:#e5e5e5;
+  --line-control:#e5e5e5;
+  --line-more:#e5e5e5;
+  --line-nav-dock:#e5e5e5;
+  --line-nav-rail:#e5e5e5;
+  --line-strata-tab:#e5e5e5;
+  --line-strata-calendar:#e5e5e5;
+  --line-strata-foot:#e5e5e5;
+  --line-strata-note:#e5e5e5;
+  --line-strata-search:#e5e5e5;
+  --line-strata-select:#e5e5e5;
+  --line-summary:#e5e5e5;
+  --line-timeline:#e5e5e5;
+  --line-timeline-strong:#e5e5e5;
+  --line-plugin:#e5e5e5;
+  --wp-filter:none;
+  --wp-before:linear-gradient(transparent,transparent);
+  --wp-after:none;
+}
+
+body[data-ui="glass"]{
+  --font-section-weight:600;
+  --ink-2:#584f43;
+  --ink-3:#7f7666;
+  --ink-section:#332e27;
+  --ink-wall:#6a6153;
+  --ink-wall-muted:#6a6153;
+  --ink-shell-scope:#6a6153;
+  --text-halo-shell-scope:0 0 8px rgba(255,253,248,.8),0 0 2px rgba(255,253,248,.6);
+  --ink-stat:#6e675c;
+  --surface-group:rgba(255,255,255,.30);
+  --sheet-rule:rgba(255,255,255,.78);
+  --sheet-filter:var(--glass-filter);
+  --surface-row-selected:rgba(255,255,255,.50);
+  --surface-row-hover:var(--surface-field-hover);
+  --surface-row-press:var(--surface-nav-selected);
+  --surface-segment:rgba(255,255,255,.26);
+  --surface-segment-selected:rgba(255,255,255,.66);
+  --surface-dialog:rgba(250,249,246,.80);
+  --surface-menu:rgba(255,255,255,.52);
+  --surface-calendar:rgba(255,255,255,.30);
+  --surface-calendar-tab:rgba(255,255,255,.24);
+  --surface-calendar-selected:rgba(255,255,255,.66);
+  --surface-more:rgba(255,255,255,.42);
+  --surface-select:rgba(255,255,255,.5);
+  --surface-slider-track:rgba(255,255,255,.52);
+  --surface-slider-thumb:#fff;
+  --surface-nav-dock:var(--glass-fill-strong);
+  --surface-nav-rail:var(--glass-fill);
+  --surface-nav-selected:rgba(255,255,255,.52);
+  --surface-summary:var(--glass-fill-strong);
+  --sum-border:1px solid var(--glass-edge);
+  --calendar-tab-border:1px solid var(--line-calendar-tab);
+  --shadow-calendar-selected:none;
+  --line-group:rgba(255,255,255,.42);
+  --line-soft:var(--glass-edge);
+  --line-hair:var(--glass-hair);
+  --line-control:rgba(90,84,72,.28);
+  --line-calendar:rgba(255,255,255,.42);
+  --line-calendar-tab:rgba(255,255,255,.30);
+  --line-summary-row:rgba(60,52,40,.12);
+  --line-more:rgba(255,255,255,.44);
+  --line-nav-dock:rgba(255,255,255,.38);
+  --line-nav-rail:var(--glass-edge);
+  --line-slider-edge:rgba(255,255,255,.72);
+  --shadow-card:none;
+  --shadow-control:none;
+  --shadow-menu:0 16px 32px -26px rgba(60,50,35,.55);
+  --shadow-calendar:none;
+  --text-halo-section:0 0 8px rgba(255,253,248,.75),0 0 2px rgba(255,253,248,.6);
+  --text-halo-muted:0 0 8px rgba(255,253,248,.8),0 0 2px rgba(255,253,248,.6);
+  --wp-after:linear-gradient(180deg,rgba(252,251,249,.46) 0%,rgba(252,251,249,.20) 34%,rgba(252,251,249,.42) 100%);
+  --calendar-padding:12px 12px 6px;
+  --calendar-padding-mobile:12px 12px 6px;
+  --calendar-border:1px solid var(--line-calendar);
+  --r-calendar:var(--r-lg);
+}
+
+/* 皮肤 blur 覆盖壁纸预设；壁纸照片层在④中最后生效。 */
+body[data-ui="paper"][data-wallpaper]{--wp-filter:blur(2px) saturate(92%)}
+
+@media(max-width:759px){
+  body[data-ui="glass"]{--calendar-padding:var(--calendar-padding-mobile)}
+  .nav{-webkit-backdrop-filter:saturate(160%) blur(20px);backdrop-filter:saturate(160%) blur(20px)}
+}
+@media(min-width:760px){
+  .nav{-webkit-backdrop-filter:saturate(200%) blur(40px);backdrop-filter:saturate(200%) blur(40px)}
+}
+body[data-ui="glass"] .group{-webkit-backdrop-filter:saturate(165%) blur(var(--card-blur,var(--glass-blur-default)));backdrop-filter:saturate(165%) blur(var(--card-blur,var(--glass-blur-default)))}
+body[data-ui="glass"] .nav{-webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter)}
+body[data-ui="glass"] .memory-menu{-webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter)}
+body[data-ui="glass"] .sum{-webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter)}
+body[data-ui="glass"] .seg{-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+body[data-ui="glass"] .st-tabs{-webkit-backdrop-filter:blur(20px) saturate(150%);backdrop-filter:blur(20px) saturate(150%)}
+body[data-ui="glass"] .st-calendar{-webkit-backdrop-filter:blur(var(--card-blur,34px)) saturate(165%);backdrop-filter:blur(var(--card-blur,34px)) saturate(165%)}
+body[data-ui="glass"] .shell-dialog{-webkit-backdrop-filter:blur(30px) saturate(150%);backdrop-filter:blur(30px) saturate(150%)}
+
+/* ④ 壁纸与照片：预设、浓度、遮罩、照片明暗 */
+:root{
+  --wp-text-halo:none;
+  --wp-image:linear-gradient(160deg,#fbf4e9,#f3efe6 55%,#eef1e8);
+  --wp-image-default:linear-gradient(#f3f3f3,#f3f3f3);
+  --wp-image-dawn:radial-gradient(44% 34% at 10% 2%,#ffcf9e 0%,rgba(255,207,158,0) 72%),radial-gradient(40% 30% at 94% 0%,#c6c8ea 0%,rgba(198,200,234,0) 74%),radial-gradient(56% 44% at 74% 98%,#b7d7ae 0%,rgba(183,215,174,0) 78%),radial-gradient(38% 30% at 4% 88%,#f2c4bb 0%,rgba(242,196,187,0) 76%),radial-gradient(62% 46% at 104% 106%,rgba(118,130,92,.34) 0%,rgba(118,130,92,0) 72%),linear-gradient(155deg,#fdf3e4,#f7f0e3 52%,#eef2e7);
+  --wp-image-dusk:radial-gradient(46% 34% at 18% 0%,#f7b98f 0%,rgba(247,185,143,0) 72%),radial-gradient(42% 32% at 92% 8%,#b9bfe6 0%,rgba(185,191,230,0) 74%),radial-gradient(54% 40% at 62% 100%,#a9c7a4 0%,rgba(169,199,164,0) 78%),linear-gradient(168deg,#faeee2,#f0ece4 56%,#e6ebe3);
+  --wp-image-paper:linear-gradient(160deg,#fbf7ee,#f4f1e8);
+  --wp-image-dawn-swatch:linear-gradient(150deg,#ffe7d2,#e7e1f2 60%,#e6efe3);
+  --wp-image-dusk-swatch:linear-gradient(150deg,#f6d9c8,#d8dcec 60%,#dfe6dc);
+  --wp-image-paper-swatch:linear-gradient(150deg,#fbf7ee,#f4f1e8);
+  --wp-opacity:1;
+  --wp-mask-opacity:0;
+  --wp-blur:0px;
+  --wp-filter:blur(var(--wp-blur));
+  --wp-before:linear-gradient(180deg,rgba(253,249,241,.44) 0%,rgba(253,249,241,.10) 30%,rgba(253,249,241,.34) 100%);
+  --wp-after:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='.5'/></svg>");
+  --wp-after-content:"";
+  --wp-photo-overlay:linear-gradient(180deg,rgba(250,246,238,.62) 0%,rgba(250,246,238,.34) 30%,rgba(250,246,238,.56) 100%);
+  --wp-photo-dark-overlay:linear-gradient(180deg,rgba(16,14,11,.44) 0%,rgba(16,14,11,.20) 32%,rgba(16,14,11,.46) 100%);
+  --wp-ink:#6f665a;
+  --wp-ink-muted:#8a8072;
+  --wp-ink-tab:#7d7466;
+  --wp-ink-dark:#f8f4ea;
+  --wp-ink-dark-icon:#f2ead8;
+  --wp-ink-dark-warning:#f0c88a;
+  --wp-icon-dark:#f0e7d6;
+  --wp-icon-halo:none;
+  --wp-text-halo:none;
+}
+
+/* 壁纸预设提供底图与基础模糊；默认皮肤的优先级修正在③。 */
+body[data-ui][data-wallpaper="default"]{--wp-image:var(--wp-image-default);--wp-filter:none;--wp-before:linear-gradient(transparent,transparent);--wp-after:none}
+body[data-wallpaper="dawn"]{--wp-image:var(--wp-image-dawn);--wp-blur:2px;--wp-filter:blur(var(--wp-blur))}
+body[data-wallpaper="dusk"]{--wp-image:var(--wp-image-dusk);--wp-blur:2px;--wp-filter:blur(var(--wp-blur))}
+body[data-wallpaper="paper"]{--wp-image:var(--wp-image-paper);--wp-blur:0px;--wp-filter:blur(var(--wp-blur))}
+
+.wall{position:fixed;inset:0;z-index:0;background-image:var(--wp-image);background-size:cover;background-position:center;opacity:var(--wp-opacity);filter:var(--wp-filter);transform:scale(1.06)}
+.wall::after{content:var(--wp-after-content);position:absolute;inset:0;opacity:.28;mix-blend-mode:multiply;pointer-events:none;background-image:var(--wp-after)}
+.wall::before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(255,255,255,var(--wp-mask-opacity)),rgba(255,255,255,var(--wp-mask-opacity))),var(--wp-before)}
+body.has-photo[data-ui][data-wallpaper]{--wp-after:var(--wp-photo-overlay);--wp-filter:none}
+body.photo-dark{--wp-after:var(--wp-photo-dark-overlay);--ink-wall:var(--wp-ink-dark);--ink-wall-muted:var(--wp-ink-dark);--ink-wall-warning:var(--wp-ink-dark-warning);--ink-section:var(--wp-ink-dark);--ink-icon:var(--wp-icon-dark);--icon-button:var(--wp-ink-dark-icon)}
+body.has-photo:not(.photo-dark){--ink-wall:var(--wp-ink);--ink-wall-muted:var(--wp-ink-muted);--ink-section:var(--wp-ink);--ink-signature:var(--wp-ink-muted);--ink-back:var(--wp-ink);--ink-tab:var(--wp-ink-tab);--icon-button:var(--accent-strong);--wp-text-halo:0 0 0 transparent;--wp-icon-halo:drop-shadow(0 0 2.4px rgba(253,251,246,.6)) drop-shadow(0 0 1px rgba(253,251,246,.45))}
+body.has-photo[data-ui="glass"]:not(.photo-dark){--wp-text-halo:0 0 7px rgba(255,252,246,.85),0 0 2px rgba(255,252,246,.7)}
+body.photo-dark{--ink-wall:var(--wp-ink-dark);--ink-wall-muted:var(--wp-ink-dark);--ink-section:var(--wp-ink-dark);--ink-signature:var(--wp-ink-dark);--ink-back:var(--wp-ink-dark);--ink-tab:rgba(255,255,255,.62);--ink-tab-selected:var(--ink-inverse);--line-tabs:rgba(255,255,255,.24);--ink-icon:var(--wp-ink-dark-icon);--icon-button:var(--wp-ink-dark-icon)}
+body.has-photo[data-ui="glass"]:not(.photo-dark){--text-halo-title:var(--wp-text-halo)}
+body.photo-dark .section-foot.is-warn{--ink-wall:var(--wp-ink-dark-warning)}

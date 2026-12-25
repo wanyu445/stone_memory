@@ -1,0 +1,4 @@
+.d206 .dream-actions{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin:10px 0 5px}
+.d206 .dream-actions input{width:auto;flex:1 0 128px;max-width:100%;font-size:13px;padding:6px}
+.d206 .dream-note,.d206 [data-d206-status]{font-size:12px;line-height:1.6;color:var(--ink-2)}
+.d206 .d206-prefs [data-d206-status]{padding-top:0}

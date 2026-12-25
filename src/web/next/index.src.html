@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>记忆体</title>
+<link rel="manifest" href="assets/install/stone-v1.webmanifest">
+<link rel="apple-touch-icon" href="assets/install/stone-180.png">
+<link rel="icon" type="image/png" href="assets/install/stone-192.png">
+<meta name="theme-color" content="#f5f2eb">
+<meta name="apple-mobile-web-app-title" content="磐石记忆">
+<style>
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  min-height:100dvh;
+  background:var(--surface);
+  color:var(--ink);
+  font-family:var(--font-text);
+  -webkit-font-smoothing:antialiased;
+  -webkit-tap-highlight-color:transparent;
+}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:var(--r-focus)}
+
+.app{position:relative;z-index:1;min-height:100dvh}
+
+/* ── 导航 ─────────────────────────────────────────────── */
+.nav{background:var(--surface-nav-rail)}
+.brand{display:grid;gap:4px}
+.brand-name{font-family:var(--font-display);font-size:15px;color:var(--ink);letter-spacing:.02em}
+.brand-sub{font-size:10.5px;color:var(--ink-3);letter-spacing:.18em}
+
+.nav-item{
+  display:flex;align-items:center;gap:9px;
+  width:100%;border:0;background:transparent;cursor:pointer;
+  color:var(--ink-2);text-align:left;border-radius:var(--r-item);
+}
+.nav-item svg{flex:none;width:18px;height:18px}
+/* 底栏图标：铜版刻线，用 alpha 当蒙版，颜色随 currentColor */
+.nav-item .ni{
+  position:relative;flex:none;width:26px;height:26px;display:block;
+  transition:transform .32s cubic-bezier(.2,.9,.2,1);
+}
+/* 图案：默认只有它，没有圈 */
+.nav-item .ni::before{
+  content:"";position:absolute;inset:2px;background:currentColor;
+  -webkit-mask:var(--motif) center/contain no-repeat;
+  mask:var(--motif) center/contain no-repeat;
+  opacity:.72;transition:opacity .18s;
+}
+/* 章环：选中才盖上来，带一点盖歪的角度 */
+.nav-item .ni::after{
+  content:"";position:absolute;inset:-2px;background:currentColor;
+  -webkit-mask:url("assets/seal-ring.webp") center/contain no-repeat;
+  mask:url("assets/seal-ring.webp") center/contain no-repeat;
+  opacity:0;transform:scale(.66) rotate(-11deg);
+  transition:opacity .2s,transform .42s cubic-bezier(.2,.9,.2,1);
+}
+.nav-item.is-on .ni{transform:scale(1.1)}
+.nav-item.is-on .ni::before{opacity:1}
+.nav-item.is-on .ni::after{opacity:.9;transform:scale(1) rotate(-4deg)}
+.ni-home{--motif:url("assets/motif-mem.webp")}
+.ni-visual{--motif:url("assets/motif-ring.webp")}
+.ni-workshop{--motif:url("assets/motif-work.webp")}
+.ni-me{--motif:url("assets/motif-me.webp")}
+.nav-item.is-on{color:var(--ink)}
+.nav-item.is-on span{font-weight:600}
+.nav-foot{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3)}
+.nav-foot i{width:6px;height:6px;border-radius:var(--r-circle);background:var(--accent)}
+
+.main{padding:0 16px calc(64px + env(safe-area-inset-bottom))}
+
+/* ── 标题 ─────────────────────────────────────────────── */
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:22px 0 18px}
+.head h1{
+  margin:0;
+  font-family:var(--font-display);
+  font-size:33px;font-weight:400;letter-spacing:.01em;line-height:1.2;
+  color:var(--ink-wall);
+}
+.head-sub{margin:7px 0 0;font-size:12.5px;color:var(--ink-wall-muted);letter-spacing:.01em}
+.icon-btn{
+  display:grid;place-items:center;flex:none;
+  width:32px;height:32px;margin:-3px -6px 0 0;padding:0;
+  border:0;border-radius:var(--r-sm);background:transparent;color:var(--icon-button);cursor:pointer;
+}
+.icon-btn:active{background:var(--accent-soft)}
+
+/* ── 分组列表 ─────────────────────────────────────────── */
+.section{margin-top:26px}
+.section:first-of-type{margin-top:10px}
+.section-title{margin:0 0 9px;padding:0 2px;font-size:11.5px;font-weight:600;color:var(--ink-section);letter-spacing:.14em;text-shadow:var(--text-halo-section)}
+.section-foot{margin:9px 2px 0;font-size:12px;color:var(--ink-wall-muted);line-height:1.6;text-shadow:var(--text-halo-muted)}
+.section-foot.is-warn{color:var(--ink-wall-warning,var(--warn))}
+
+.group{
+  position:relative;
+  background:var(--surface-group);
+  border:var(--group-border-width,1px) solid var(--line-group);
+  border-radius:var(--r-group);
+  box-shadow:none;
+  overflow:hidden;
+}
+
+.row{
+  position:relative;display:flex;align-items:center;gap:12px;
+  width:100%;min-height:54px;padding:12px 16px;
+  border:0;background:transparent;
+  text-align:left;cursor:pointer;
+}
+.row + .row::before{
+  content:"";position:absolute;top:0;left:16px;right:16px;
+  height:var(--divider-width,.5px);background:var(--line-hair);
+}
+.row:active{background:var(--surface-row-press)}
+@media (hover:hover){.row:hover{background:var(--surface-row-hover)}}
+
+.row-body{display:grid;gap:3px;min-width:0;flex:1 1 auto}
+.row-title{
+  font-family:var(--font-display);
+  font-size:18.5px;font-weight:400;line-height:1.3;letter-spacing:.01em;
+}
+.row-sub{
+  font-family:var(--font-display);
+  font-size:13.5px;color:var(--ink-row-sub);line-height:1.5;letter-spacing:.01em;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.row-tail{display:flex;align-items:center;gap:8px;flex:none}
+.row-value{font-size:14.5px;color:var(--ink-3)}
+.row-time{
+  font-size:12.5px;color:var(--ink-3);
+  font-variant-numeric:tabular-nums;letter-spacing:.02em;
+}
+.chev{width:7px;height:11px;flex:none;color:var(--ink-chevron)}
+.row-action{
+  flex:none;padding:6px 2px 6px 10px;border:0;background:none;
+  color:var(--accent);font-size:14.5px;cursor:pointer;
+}
+.row-action:disabled{color:var(--ink-3);cursor:default}
+
+/* ── 分段控件 ─────────────────────────────────────────── */
+.seg-row{padding:10px 14px 10px 16px}
+.seg{
+  display:flex;flex:none;padding:4px;gap:2px;
+  background:var(--surface-segment);border-radius:var(--r-lg);
+}
+.seg button{
+  min-width:52px;padding:6px 12px;border:0;border-radius:var(--r-md);
+  background:transparent;color:var(--ink-2);font-size:13px;cursor:pointer;
+  transition:background .15s ease, color .15s ease;
+}
+.seg button.is-on{
+  background:var(--surface-segment-selected);color:var(--ink);
+  box-shadow:var(--shadow-control);
+}
+
+/* ── 背景色板 ─────────────────────────────────────────── */
+.wallpaper-row{display:flex;gap:16px;padding:15px 16px;flex-wrap:wrap}
+.swatch{
+  display:grid;justify-items:center;gap:6px;
+  padding:0;border:0;background:none;cursor:pointer;
+  font-size:11px;color:var(--ink-3);letter-spacing:.06em;
+}
+.swatch i{
+  display:grid;place-items:center;
+  width:54px;height:34px;border-radius:var(--r-sm);
+  box-shadow:var(--shadow-swatch);
+  transition:box-shadow .18s ease;
+}
+.swatch[data-wallpaper-set="default"] i{background:var(--wp-image-default)}
+.swatch[data-wallpaper-set="dawn"] i{background:var(--wp-image-dawn-swatch)}
+.swatch[data-wallpaper-set="dusk"] i{background:var(--wp-image-dusk-swatch)}
+.swatch[data-wallpaper-set="paper"] i{background:var(--wp-image-paper-swatch)}
+.swatch.is-on i{box-shadow:var(--shadow-swatch-on)}
+.swatch.is-on{color:var(--ink-2)}
+.swatch svg{width:18px;height:18px;color:var(--ink-3)}
+.upload i{background:var(--surface-upload);border:1px dashed var(--line-control)}
+
+/* ── 背景浓度：直接调底图本身，不往页面上盖东西 ───────── */
+.range-row{gap:14px;cursor:default}
+.range{
+  -webkit-appearance:none;appearance:none;
+  flex:1 1 96px;min-width:72px;height:22px;margin:0;padding:0;
+  background:none;cursor:pointer;
+}
+.range::-webkit-slider-runnable-track{height:2px;border-radius:var(--r-xxs);background:var(--surface-slider-track)}
+.range::-webkit-slider-thumb{
+  -webkit-appearance:none;width:14px;height:14px;margin-top:-6px;border-radius:var(--r-circle);
+  background:var(--surface-slider-thumb);border:1px solid var(--line-slider-edge);
+  box-shadow:var(--shadow-slider);
+}
+.range::-moz-range-track{height:2px;border-radius:var(--r-xxs);background:var(--surface-slider-track)}
+.range::-moz-range-thumb{
+  width:14px;height:14px;border-radius:var(--r-circle);
+  background:var(--surface-slider-thumb);border:1px solid var(--line-slider-edge);
+  box-shadow:var(--shadow-slider);
+}
+.range-val{min-width:38px;text-align:right;font-size:12.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+
+/* ── 强调色：一排色点 + 任意色号 ─────────────────────── */
+.accent-row{gap:14px;cursor:default}
+.accent-list{display:flex;align-items:center;gap:12px;flex:none}
+.accent-dot{
+  position:relative;width:21px;height:21px;padding:0;border:0;border-radius:var(--r-circle);
+  background:var(--dot,var(--accent-default));cursor:pointer;
+  box-shadow:inset 0 0 0 1px var(--line-accent-dot);
+  transition:box-shadow .16s ease,transform .16s ease;
+}
+.accent-dot:active{transform:scale(.92)}
+.accent-dot.is-on{outline:1.5px solid var(--ink);outline-offset:2.5px}
+.accent-custom{background:var(--accent-spectrum)}
+.accent-custom input{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:none;opacity:0;cursor:pointer}
+
+
+/* ── 落款 ─────────────────────────────────────────────── */
+.signature{
+  margin:56px 0 0;text-align:center;
+  font-family:var(--font-display);
+  font-size:13px;line-height:1.9;color:var(--ink-signature);letter-spacing:.08em;
+}
+
+/* ── 页 ───────────────────────────────────────────────── */
+.page{display:none}
+body[data-page="home"] .page[data-page="home"],
+body[data-page="workshop"] .page[data-page="workshop"],
+body[data-page="me"] .page[data-page="me"]{display:block}
+
+/* ── 手机：底部标签栏 ─────────────────────────────────── */
+@media (max-width:759px){
+  .main{display:flex;flex-direction:column;min-height:100dvh;
+    padding-top:calc(18px + env(safe-area-inset-top));
+    padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+  body[data-page="home"] .page[data-page="home"]{display:flex;flex-direction:column;flex:1 1 auto}
+  .signature{margin-top:auto;padding-top:48px}
+
+  .nav{
+    position:fixed;z-index:20;inset:auto 0 0;
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+    padding:6px 0 calc(4px + env(safe-area-inset-bottom));
+    background:var(--surface-nav-dock);
+    border-top:1px solid var(--line-nav-dock);
+  }
+
+  .brand,.nav-foot{display:none}
+  .nav-list{display:contents}
+  .nav-item{
+    flex-direction:column;justify-content:center;gap:3px;
+    padding:5px 0;font-size:10.5px;line-height:1;background:transparent;
+  }
+  .nav-item.is-on{color:var(--ink)}
+  .nav-item.is-on span{font-weight:500}
+  .nav-item:active{opacity:.55}
+}
+
+/* ── 电脑：左侧栏 + 内容列 ────────────────────────────── */
+@media (min-width:760px){
+  .app{display:grid;grid-template-columns:216px minmax(0,1fr)}
+  .nav{
+    position:sticky;top:0;height:100dvh;
+    display:flex;flex-direction:column;gap:28px;
+    padding:30px 16px 24px;
+    border-right:1px solid var(--line-nav-rail);
+  }
+  .brand{padding:0 10px}
+  .nav-list{display:grid;gap:2px}
+  .nav-item{padding:8px 10px;font-size:13.5px}
+  .nav-item.is-on{background:var(--surface-nav-selected);box-shadow:none}
+  .nav-foot{margin-top:auto;padding:0 10px}
+  .main{max-width:660px;padding:52px 40px 90px}
+  .head{padding:0 0 20px}
+  .head h1{font-size:31px}
+  .signature{margin-top:64px}
+}
+
+/* ═══════ 记忆体详情 ═══════ */
+body[data-page="detail"] .page[data-page="detail"]{display:block}
+
+.head--detail{padding:10px 0 0}
+.back{
+  padding:4px 0;border:0;background:none;cursor:pointer;
+  color:var(--ink-back);font-size:13px;letter-spacing:.02em;
+}
+.back:active{color:var(--ink)}
+
+.detail-title{padding:16px 0 2px}
+.detail-title h1{
+  margin:0;font-family:var(--font-display);
+  font-size:31px;font-weight:400;line-height:1.2;letter-spacing:.01em;color:var(--ink-wall);
+}
+.detail-title .head-sub{margin:7px 0 0;font-size:12.5px;color:var(--ink-3)}
+
+.tabs{
+  display:flex;gap:22px;margin:16px 0 2px;
+  padding-bottom:0;border-bottom:1px solid var(--line-tabs);
+  overflow-x:auto;-ms-overflow-style:none;scrollbar-width:none;
+}
+.tabs::-webkit-scrollbar{display:none}
+.tab{
+  position:relative;flex:none;
+  padding:0 0 10px;border:0;background:none;cursor:pointer;
+  color:var(--ink-tab);font-size:13.5px;letter-spacing:.01em;
+}
+.tab.is-on{color:var(--ink-tab-selected);font-weight:600}
+.tab.is-on::after{
+  content:"";position:absolute;left:0;right:0;bottom:-1px;height:1.5px;
+  border-radius:var(--r-xxs);background:var(--ink-tab-selected);
+}
+
+.dpane{display:none}
+body[data-dtab="overview"] .dpane[data-dpane="overview"],
+body[data-dtab="memory"] .dpane[data-dpane="memory"],
+body[data-dtab="context"] .dpane[data-dpane="context"],
+body[data-dtab="access"] .dpane[data-dpane="access"],
+body[data-dtab="settings"] .dpane[data-dpane="settings"]{display:block}
+
+/* 详情页的行标题收一档，不然整页太吵 */
+.dpane .row-title{font-size:16.5px}
+
+/* 记忆条目 */
+.row-meta{font-size:11px;color:var(--ink-3);letter-spacing:.02em;font-variant-numeric:tabular-nums}
+.row-body .row-sub{
+  font-family:var(--font-display);font-size:14px;line-height:1.6;color:var(--ink-2);
+  white-space:normal;overflow:visible;text-overflow:clip;
+}
+.row--action{justify-content:center;color:var(--accent);font-size:14.5px;padding-top:12px;padding-bottom:12px}
+.row--danger{justify-content:center;color:var(--danger);font-size:14.5px;padding-top:12px;padding-bottom:12px}
+
+/* ═══════════════════════════════════════════════════════
+   岩层：一条 30 天的石质刻度，和它引出的摘要
+   岩层不表达数量，它只负责让你点到那一天。
+   ─────────────────────────────────────────────────────── */
+body[data-page="visual"] .page[data-page="visual"]{display:block}
+
+/* ── 周期总览：8 段，一眼知道哪段有东西 ─────────────── */
+.cycles{display:flex;gap:4px;padding:2px 0 14px;height:30px}
+.cycles button{
+  flex:1 1 0;position:relative;height:100%;
+  display:flex;align-items:flex-end;
+  border:0;border-radius:var(--r-xs);padding:0;cursor:pointer;
+  background:var(--surface-chip-soft);overflow:hidden;
+}
+.cycles button i{
+  display:block;width:100%;border-radius:var(--r-indicator);
+  background:color-mix(in srgb, var(--accent-user) 26%, transparent);transition:height .35s cubic-bezier(.22,.61,.36,1);
+}
+.cycles button.is-on{background:color-mix(in srgb, var(--accent-user) 10%, transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent-user) 32%, transparent)}
+.cycles button.is-on i{background:color-mix(in srgb, var(--accent-user) 62%, transparent)}
+
+/* ── 周期标题 ────────────────────────────────────────── */
+.cycle-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:0 2px 9px}
+.cycle-title{font-family:var(--font-display);font-size:15px;color:var(--ink);letter-spacing:.01em}
+.cycle-meta{font-size:11.5px;color:var(--ink-3);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+
+/* ── 这一天：落一枚章 ────────────────────────────────── */
+.dayhead{display:flex;align-items:center;gap:14px;padding:14px 0 10px}
+.seal{position:relative;width:54px;height:54px;flex:none;transform:rotate(-3deg)}
+.seal img{width:100%;height:100%;display:block;opacity:.76}
+.seal .seal-d{position:absolute;left:0;right:0;top:36%;transform:translateY(-50%);
+  text-align:center;font-size:10px;letter-spacing:.05em;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.seal.is-stamp{animation:stamp .36s cubic-bezier(.2,.9,.2,1)}
+@keyframes stamp{
+  0%{transform:scale(1.45) rotate(-9deg);opacity:0}
+  58%{transform:scale(.96) rotate(-2deg);opacity:1}
+  100%{transform:scale(1) rotate(-3deg);opacity:1}
+}
+.dayhead-t{min-width:0}
+.dayhead-t .section-title{margin:0 0 4px}
+.dayhead-s{font-size:10px;letter-spacing:.1em;color:var(--ink-3)}
+
+/* ── 筛选 ────────────────────────────────────────────── */
+.filters{display:flex;gap:6px;overflow-x:auto;padding:14px 2px 4px;scrollbar-width:none}
+.filters::-webkit-scrollbar{display:none}
+.chip{
+  flex:none;border:0;cursor:pointer;
+  padding:4px 9px;border-radius:var(--r-sm);
+  background:var(--surface-chip);color:var(--ink-2);
+  font-size:11.5px;line-height:1.5;letter-spacing:.01em;
+}
+.chip.is-on{background:var(--surface-chip-selected);color:var(--accent)}
+.chip b{font-weight:400;opacity:.5;margin-left:4px;font-variant-numeric:tabular-nums}
+.chip:active{opacity:.6}
+
+/* ── 摘要卡片 ────────────────────────────────────────── */
+.sums{display:grid;gap:10px}
+.sum{
+  position:relative;
+  background:var(--surface-summary);border:var(--sum-border);border-color:var(--line-summary-edge);border-radius:var(--r-lg);
+  padding:13px 15px 12px;
+  box-shadow:var(--shadow-card);
+}
+
+.sum-top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.sum-when{font-family:var(--font-display);font-size:12.5px;color:var(--ink-3);letter-spacing:.03em}
+.sum-imp{margin-left:auto;display:flex;gap:3px;flex:none}
+.sum-imp i.on{background:color-mix(in srgb, var(--accent-user) 55%, transparent)}
+.sum-text{
+  margin:0;font-family:var(--font-display);
+  font-size:14.5px;line-height:1.9;color:var(--ink);letter-spacing:.01em;
+}
+.sum-terms{display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
+.sum-terms .chip{font-size:11px;padding:3px 8px}
+
+/* ── 岩层页的摘要：标本图版那样的行列，不是卡片 ──────── */
+.sums{display:block;gap:0}
+.sum--row{
+  position:relative;background:none;border-radius:var(--r-none);box-shadow:none;
+  padding:13px 0 14px;border-bottom:1px solid var(--line-summary-row);
+  animation:rise .42s cubic-bezier(.22,.8,.3,1) both;
+}
+.sum--row:first-child{border-top:1px solid var(--line-summary-row)}
+
+
+.sum--row .sum-top{gap:10px;margin-bottom:7px}
+.sum--row .sum-when{font-size:11.5px;letter-spacing:.05em}
+.sum--row .sum-cat{font-size:10px;letter-spacing:.1em;color:var(--accent);opacity:.9}
+.sum--row .sum-imp{margin-left:auto;margin-right:9px}
+.sum--row .sum-no{font-size:9px;letter-spacing:.06em;color:var(--ink-3);
+  font-variant-numeric:tabular-nums}
+.sum--row .sum-text{font-size:14.5px;line-height:1.92}
+.sum--row .sum-terms{margin-top:9px}
+.sum--row .sum-terms .chip{background:var(--surface-chip-soft);padding:2px 7px;border-radius:var(--r-chip)}
+/* 抽出：卡片从引线末端落下来，一张错开 40ms */
+@keyframes rise{
+  from{opacity:0;transform:translateY(13px)}
+  to{opacity:1;transform:none}
+}
+
+/* ── 空 ──────────────────────────────────────────────── */
+.empty-note{
+  padding:26px 10px;text-align:center;
+  font-family:var(--font-display);font-size:13.5px;line-height:2;color:var(--ink-empty);
+}
+
+.textbtn{
+  border:0;background:none;padding:2px 6px;cursor:pointer;
+  font-size:12px;color:var(--ink-3);letter-spacing:.04em;
+}
+.textbtn:active{color:var(--ink)}
+
+</style>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="strata.css">
+<link rel="stylesheet" href="app-shell.css">
+</head>
+<body data-page="home" data-dtab="overview" data-ui="paper" data-wallpaper="default">
+<div id="jsfail" hidden style="position:fixed;z-index:99;left:0;right:0;top:0;padding:10px 14px;background:var(--danger);color:var(--ink-inverse);font:13px/1.6 system-ui,sans-serif;text-align:center">页面脚本没有跑起来 —— 请强制重载（Ctrl/Cmd+Shift+R）后再看</div>
+<script>
+// @include store.js
+/* 预览用：轮询构建版本，变了就自己重载，省得你手动刷 */
+(function(){
+  if (!/^https?:$/.test(location.protocol) && location.protocol !== "file:") return;
+  var seen = null, busy = false;
+  // 手机上别每 3 秒叫醒一次无线：10 秒一次，后台就停
+  function poll(){
+    if (busy || document.hidden) return; busy = true;
+    fetch("build.json?t=" + Date.now(), {cache: "no-store"})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if (!j || !j.v) return;
+        if (seen === null) { seen = j.v; return; }
+        if (j.v !== seen) location.reload();
+      })
+      .catch(function(){})
+      .then(function(){ busy = false; });
+  }
+  setInterval(poll, 10000);
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) poll(); });
+  try {
+    var a = MemoryStore.getItem("sm-prototype-accent");
+    if (/^#[0-9a-f]{6}$/i.test(a)) document.documentElement.style.setProperty("--accent-user", a);
+  } catch(e) {}
+})();
+</script>
+<script>window.addEventListener("error",function(){var d=document.getElementById("jsfail");if(d)d.hidden=false;});</script>
+
+<div class="wall"></div>
+
+<div class="app">
+  <aside class="nav">
+    <div class="brand">
+      <span class="brand-name">磐石记忆</span>
+      <span class="brand-sub">STONE MEMORY</span>
+    </div>
+
+    <nav class="nav-list">
+      <button class="nav-item is-on" data-go="visual" type="button" aria-label="岩层" title="岩层">
+        <i class="ni ni-visual" aria-hidden="true"></i>
+      </button>
+      <button class="nav-item" data-go="workshop" type="button" aria-label="琢石坊" title="琢石坊">
+        <i class="ni ni-workshop" aria-hidden="true"></i>
+      </button>
+      <button class="nav-item" data-go="me" type="button" aria-label="我的" title="我的">
+        <i class="ni ni-me" aria-hidden="true"></i>
+      </button>
+    </nav>
+
+    <div class="nav-foot"><i></i>本地运行</div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ═══ 记忆体 ═══ -->
+    <section class="page" data-page="home"><div class="shell-empty">正在读取记忆体…</div></section>
+
+    <!-- ═══ 岩层 ═══ -->
+    <section class="page" data-page="visual">
+      <div id="strata-root" aria-live="polite"></div>
+    </section>
+
+    <!-- ═══ 琢石坊 ═══ -->
+    <section class="page" data-page="workshop"></section>
+
+    <!-- ═══ 我的 ═══ -->
+    <section class="page" data-page="me">
+      <div id="prefs-global"></div><div id="prefs-look" hidden>
+      <div class="section">
+        <h2 class="section-title">主题工坊</h2>
+        <div class="group">
+          <div class="row seg-row">
+            <span class="row-body"><span class="row-title">界面</span></span>
+            <span class="seg" role="group" aria-label="界面风格">
+              <button type="button" data-ui-set="paper" class="is-on">默认</button>
+              <button type="button" data-ui-set="glass">玻璃</button>
+            </span>
+          </div>
+          <div class="row range-row" id="blur-row" hidden>
+            <span class="row-body"><span class="row-title">模糊</span></span>
+            <input class="range" id="card-blur" type="range" min="0" max="40" step="1" value="14" aria-label="卡片模糊度">
+            <span class="row-tail"><span class="row-value range-val" id="card-blur-val">14 px</span></span>
+          </div>
+          <div class="row accent-row">
+            <span class="row-body"><span class="row-title">强调色</span></span>
+            <span class="accent-list" role="group" aria-label="强调色">
+              <button class="accent-dot" type="button" data-accent-set="ink" data-accent-token="--accent-default" style="--dot:var(--accent-default)" aria-label="墨黑" aria-pressed="true"></button>
+              <button class="accent-dot" type="button" data-accent-set="stone-green" data-accent-token="--accent-stone-green" style="--dot:var(--accent-stone-green)" aria-label="石绿" aria-pressed="false"></button>
+              <button class="accent-dot" type="button" data-accent-set="ochre" data-accent-token="--accent-ochre" style="--dot:var(--accent-ochre)" aria-label="赭石" aria-pressed="false"></button>
+              <button class="accent-dot" type="button" data-accent-set="indigo" data-accent-token="--accent-indigo" style="--dot:var(--accent-indigo)" aria-label="靛青" aria-pressed="false"></button>
+              <button class="accent-dot" type="button" data-accent-set="red" data-accent-token="--accent-red" style="--dot:var(--accent-red)" aria-label="绛红" aria-pressed="false"></button>
+              <label class="accent-dot accent-custom" aria-label="自定义颜色"><input type="color" id="accent-input"></label>
+            </span>
+          </div>
+        </div>
+        
+      </div>
+
+      <div class="section">
+        <h2 class="section-title">背景</h2>
+        <div class="group">
+          <div class="row wallpaper-row">
+            <button class="swatch is-on" type="button" data-wallpaper-set="default">
+              <i></i><span>默认</span>
+            </button>
+            <button class="swatch" type="button" data-wallpaper-set="dawn">
+              <i></i><span>晨</span>
+            </button>
+            <button class="swatch" type="button" data-wallpaper-set="dusk">
+              <i></i><span>暮</span>
+            </button>
+            <button class="swatch" type="button" data-wallpaper-set="paper">
+              <i></i><span>纸</span>
+            </button>
+            <label class="swatch upload" for="wp-file" id="wp-label">
+              <i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 17V7M7.5 11.5 12 7l4.5 4.5"/><path d="M5 19h14"/></svg></i>
+              <span>照片</span>
+            </label>
+            <input type="file" id="wp-file" accept="image/*" hidden>
+          </div>
+          <div class="row range-row">
+            <span class="row-body"><span class="row-title">浓度</span></span>
+            <input class="range" id="wp-opacity" type="range" min="15" max="100" step="1" value="100" aria-label="背景浓度">
+            <span class="row-tail"><span class="row-value range-val" id="wp-opacity-val">100%</span></span>
+          </div>
+          <div class="row range-row">
+            <span class="row-body"><span class="row-title">白色遮罩</span></span>
+            <input class="range" id="wp-mask" type="range" min="0" max="100" step="1" value="0" aria-label="背景白色遮罩浓度">
+            <span class="row-tail"><span class="row-value range-val" id="wp-mask-val">0%</span></span>
+          </div>
+        </div>
+        <p class="section-foot">只存在本机，不上传。</p>
+      </div>
+
+      </div>
+    </section>
+
+
+  </main>
+</div>
+
+<script>
+  function go(name){ window.MemoryShell?.navigate(name); }
+  document.querySelectorAll("[data-install]").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      btn.textContent = "已安装";
+      btn.disabled = true;
+    });
+  });
+  // 岁月条：60 格，出生之前留空，有记忆的日子点亮
+  const patterns = {
+    0:  [1,1,0,1,1,1,0,0,1,1,1,0,1,1,0,1,1,1,1,0,1,1,0,1,1,1,0,0,1,1,1,1,0,1,1,0,1,1,1,1,0,1,1,1,0,1,1,1,1,1,0,1,1,1,1,0,1,1,1,1],
+    12: [0,1,1,0,0,1,0,1,1,0,1,0,0,1,1,1,0,0,1,1,0,1,0,0,0,1,1,0,1,1,0,1,0,1,1,0,0,1,0,1,1,0,1,1,0,1,0,1,1,0,1,0,1,1,0,1,1,0,1,1],
+    48: [1,0,1,1,0,1,1,0,0,1,1,0,1,1,0,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1],
+  };
+  document.querySelectorAll("[data-chart]").forEach(function(chart){
+    const born = Number(chart.dataset.born || 0);
+    const pattern = patterns[born] || patterns[0];
+    for (let i = 0; i < 60; i++){
+      const bar = document.createElement("i");
+      const on = i >= born && pattern[i];
+      if (!on) bar.className = "is-empty";
+      bar.style.height = on ? (9 + ((i * 37) % 20)) + "px" : "3px";
+      chart.appendChild(bar);
+    }
+  });
+
+  document.querySelectorAll("[data-strip]").forEach(function(strip){
+    const born = Number(strip.dataset.born || 0);
+    const cells = Number(strip.dataset.cells || 30);
+    const pattern = patterns[born] || patterns[0];
+    const step = 60 / cells;
+    let prevOn = false;
+    for (let i = 0; i < cells; i++){
+      const cell = document.createElement("i");
+      const at = Math.floor(i * step);
+      const alive = at >= born;
+      if (!alive) cell.className = "is-empty";
+      else if (pattern[at]){
+        cell.className = i === cells - 1 ? "is-today" : prevOn ? "is-strong" : "is-on";
+      }
+      prevOn = alive && !!pattern[at];
+      strip.appendChild(cell);
+    }
+  });
+
+  // 界面风格：默认 / 玻璃
+  const uiButtons = document.querySelectorAll("[data-ui-set]");
+  // 仅玻璃界面显示模糊度设置
+  const BLUR_DEFAULT = { glass: 34 };
+  const blurRow = document.getElementById("blur-row");
+  const blurInput = document.getElementById("card-blur");
+  const blurVal = document.getElementById("card-blur-val");
+  function storedBlur(ui){
+    try {
+      const raw = MemoryStore.getItem("sm-prototype-blur-" + ui);
+      if (raw === null || raw === "") return null;
+      const v = Number(raw);
+      return Number.isFinite(v) && v >= 0 ? v : null;
+    } catch(e) { return null; }
+  }
+  function paintBlur(ui){
+    const show = ui !== "paper";
+    if (blurRow) blurRow.hidden = !show;
+    if (!show) {
+      document.body.style.removeProperty("--card-blur");
+      if (blurVal) blurVal.textContent = "—";
+      return;
+    }
+    const saved = storedBlur(ui);
+    const v = saved === null ? BLUR_DEFAULT[ui] : saved;
+    document.body.style.setProperty("--card-blur", v + "px");
+    if (blurInput) blurInput.value = String(v);
+    if (blurVal) blurVal.textContent = v + " px";
+  }
+  function setBlur(n){
+    const ui = document.body.dataset.ui;
+    if (ui !== "glass") return;
+    const v = Math.max(0, Math.min(40, Math.round(Number(n) || 0)));
+    document.body.style.setProperty("--card-blur", v + "px");
+    if (blurInput) blurInput.value = String(v);
+    if (blurVal) blurVal.textContent = v + " px";
+    try { MemoryStore.setItem("sm-prototype-blur-" + ui, String(v)); } catch(e) {}
+  }
+  function setUI(name){
+    const ui = name === "glass" ? "glass" : "paper";
+    document.body.dataset.ui = ui;
+    uiButtons.forEach(function(b){ b.classList.toggle("is-on", b.dataset.uiSet === ui); });
+    paintBlur(ui);
+    try { MemoryStore.setItem("sm-prototype-ui", ui); } catch(e) {}
+  }
+  if (blurInput) blurInput.addEventListener("input", function(){ setBlur(blurInput.value); });
+  uiButtons.forEach(function(btn){
+    btn.addEventListener("click", function(){ setUI(btn.dataset.uiSet); });
+  });
+
+  /* 强调色：默认墨黑，预设或任意色号，写进 --accent-user，全站规则都跟着它 */
+  var ACCENT_KEY = "sm-prototype-accent", ACCENT_DEFAULT = getComputedStyle(document.documentElement).getPropertyValue("--accent-default").trim();
+  var ACCENT_RE = /^#[0-9a-f]{6}$/i;
+  var accentDots = Array.prototype.slice.call(document.querySelectorAll("[data-accent-token]"));
+  var accentInput = document.getElementById("accent-input");
+  var accentCustom = document.querySelector(".accent-custom");
+  function paintAccent(hex){
+    var v = ACCENT_RE.test(hex || "") ? hex : ACCENT_DEFAULT;
+    document.documentElement.style.setProperty("--accent-user", v);
+    var matched = false;
+    accentDots.forEach(function(b){
+      var preset = getComputedStyle(document.documentElement).getPropertyValue(b.dataset.accentToken).trim();
+      var on = preset.toLowerCase() === v.toLowerCase();
+      if (on) matched = true;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    if (accentCustom) accentCustom.classList.toggle("is-on", !matched);
+    if (accentInput) accentInput.value = v;
+    try { MemoryStore.setItem(ACCENT_KEY, v); } catch(e) {}
+  }
+  accentDots.forEach(function(btn){
+    btn.addEventListener("click", function(){ paintAccent(getComputedStyle(document.documentElement).getPropertyValue(btn.dataset.accentToken).trim()); });
+  });
+  if (accentInput) accentInput.addEventListener("input", function(){ paintAccent(accentInput.value); });
+  var savedAccent = null;
+  try { savedAccent = MemoryStore.getItem(ACCENT_KEY); } catch(e) {}
+  paintAccent(savedAccent || ACCENT_DEFAULT);
+  var savedUI = null;
+  try { savedUI = MemoryStore.getItem("sm-prototype-ui"); } catch(e) {}
+  setUI(new URLSearchParams(location.search).get("ui") || savedUI);
+
+  // 详情页
+  function setDtab(name){
+    document.body.dataset.dtab = name;
+    document.querySelectorAll("[data-dtab]").forEach(function(t){ t.classList.toggle("is-on", t.dataset.dtab === name); });
+  }
+  document.querySelectorAll("[data-dtab]").forEach(function(t){
+    t.addEventListener("click", function(){ setDtab(t.dataset.dtab); });
+  });
+  setDtab(new URLSearchParams(location.search).get("dtab") || "overview");
+  document.querySelectorAll("[data-dtab-go]").forEach(function(t){
+    t.addEventListener("click", function(){ setDtab(t.dataset.dtabGo); });
+  });
+  document.querySelectorAll("[data-detail]").forEach(function(row){
+    row.addEventListener("click", function(){
+      const parts = (row.dataset.detail || "").split("|");
+      const name = document.querySelector("[data-memory-name]");
+      const type = document.querySelector("[data-memory-type]");
+      if (name) name.textContent = parts[0] || "记忆体";
+      if (type) type.textContent = parts[1] || "";
+      setDtab("overview");
+      go("detail");
+    });
+  });
+  const back = document.querySelector("[data-back]");
+  if (back) back.addEventListener("click", function(){ go("home"); });
+
+  // 壁纸：预置三张 + 用户自己的照片
+  const swatches = document.querySelectorAll("[data-wallpaper-set]");
+  swatches.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      document.body.dataset.wallpaper = btn.dataset.wallpaperSet;
+      resetWall();
+      swatches.forEach(function(b){ b.classList.toggle("is-on", b === btn); });
+    });
+  });
+  const wall = document.querySelector(".wall");
+  const wpFile = document.getElementById("wp-file");
+  function resetWall(){
+    wall.style.backgroundImage = "";
+    wall.style.filter = "";
+    document.body.classList.remove("has-photo");
+    document.body.classList.remove("photo-dark");
+  }
+  if (wpFile) wpFile.addEventListener("change", function(){
+    const file = wpFile.files && wpFile.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    wall.style.backgroundImage = 'url("' + url + '")';
+    wall.style.filter = "none";
+    document.body.classList.add("has-photo");
+    // 量一下这张图的平均亮度，太暗就把卡片外的文字翻成浅色
+    const probe = new Image();
+    probe.onload = function(){
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = 1;
+        const ctx = cv.getContext("2d");
+        ctx.drawImage(probe, 0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data;
+        const lum = (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]) / 255;
+        document.body.classList.toggle("photo-dark", lum < 0.52);
+      } catch (e) { document.body.classList.remove("photo-dark"); }
+    };
+    probe.src = url;
+    document.querySelectorAll("[data-wallpaper-set]").forEach(function(b){ b.classList.remove("is-on"); });
+    document.getElementById("wp-label").classList.add("is-on");
+  });
+
+  // 背景浓度：调的是底图自己的 opacity，页面上不再叠任何一层
+  const wpRange = document.getElementById("wp-opacity");
+  const wpVal = document.getElementById("wp-opacity-val");
+  function setWallOpacity(v){
+    const n = Math.min(100, Math.max(15, Math.round(Number(v) || 100)));
+    document.body.style.setProperty("--wp-opacity", (n / 100).toFixed(2));
+    if (wpVal) wpVal.textContent = n + "%";
+    if (wpRange && wpRange.value !== String(n)) wpRange.value = String(n);
+    try { MemoryStore.setItem("sm-prototype-wall-opacity", String(n)); } catch(e) {}
+  }
+  if (wpRange) wpRange.addEventListener("input", function(){ setWallOpacity(wpRange.value); });
+  var savedOpacity = null;
+  try { savedOpacity = MemoryStore.getItem("sm-prototype-wall-opacity"); } catch(e) {}
+  setWallOpacity(savedOpacity || 100);
+
+  // 白色遮罩与背景浓度分别调节，默认不改变现有外观。
+  const maskRange = document.getElementById("wp-mask");
+  const maskVal = document.getElementById("wp-mask-val");
+  function setWallMask(value){
+    const parsed = Number(value);
+    const n = Math.min(100, Math.max(0, Number.isFinite(parsed) ? Math.round(parsed) : 0));
+    document.body.style.setProperty("--wp-mask-opacity", (n / 100).toFixed(2));
+    maskRange.value = String(n);
+    maskVal.textContent = n + "%";
+    try { MemoryStore.setItem("sm-prototype-wall-mask", String(n)); } catch(e) {}
+  }
+  maskRange.addEventListener("input", function(){ setWallMask(maskRange.value); });
+  let savedMask = null;
+  try { savedMask = MemoryStore.getItem("sm-prototype-wall-mask"); } catch(e) {}
+  setWallMask(savedMask ?? 0);
+
+</script>
+<script src="api.js"></script>
+<script src="providers.js"></script>
+<script src="injection.js"></script>
+<script src="strata.js"></script>
+<script src="app-shell.js"></script>
+</body>
+</html>

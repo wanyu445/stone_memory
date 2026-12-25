@@ -1,0 +1,45 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const root=process.env.SM12_BACKEND;
+test('SM12：一次 Flash 自检、选段与取消覆盖',{skip:!root},async t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'sm12-browser-'));
+ process.env.HOME=process.env.USERPROFILE=home;process.env.STMEM_DB_PATH=path.join(home,'.stone_memory','stone-memory.db');
+ const server=await require(root+'/src/web/server').startWebServer({port:0}),base=`http://127.0.0.1:${server.address().port}`;
+ const b=require('./chrome-helper.js')(path.join(home,'chrome'));
+ t.after(async()=>{server.close();if(b.child.exitCode===null){const done=new Promise(r=>b.child.once('exit',r));b.child.kill();await done}assert.equal(fs.realpathSync(home),home);assert.ok(path.basename(home).startsWith('sm12-browser-'));fs.rmSync(home,{recursive:true,force:true})});
+ const {library}=await (await fetch(base+'/api/libraries',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({libraryName:'山间日记',ai:'山风',user:'小禾',scenario:'study'})})).json();const id=library.memoryId;
+ const dir=require(root+'/src/config').getMemoryContext(id).root;assert.ok(dir.startsWith(home+'/'));
+ const store=new (require(root+'/src/storage/memory-store').MemoryStore)({memoryDir:path.join(dir,'memory'),threadId:id});
+ const date='2026-12-15',batch=Array.from({length:45},(_,i)=>i+1);
+ store.insertMessages([{timestamp:'2026-12-14T01:30:00Z',sourceDate:'2026-12-14',role:'user',text:'前一天的原文'}]);
+ store.insertMessages(batch.map(i=>({timestamp:'2026-12-15T01:30:00Z',sourceDate:date,role:i%2?'user':'assistant',text:'山间散步 · '+i})));
+ store.replaceDay(date,{feelings:batch.map(i=>({id:'s'+i,content:'林间小路 跑步锻炼身体 山间 '+i,importance:3})),features:batch.map(i=>({id:'f'+i,content:(i<=3?'喜欢晨光 跑步锻炼身体 ':'喜欢晨光 ')+'林间小路 山间 '+i,category:'work',importance:3}))});store.db.prepare("UPDATE features SET source_date='' WHERE id IN ('f1','f2','f3')").run();store.close();
+ const prompts=[];
+ const model=require('node:http').createServer(async(req,res)=>{
+  let body='';for await(const chunk of req)body+=chunk;prompts.push(JSON.parse(body).model);
+  res.setHeader('content-type','application/json');res.end(JSON.stringify({choices:[{message:{content:'[]'},finish_reason:'stop'}]}));
+ });await new Promise(resolve=>model.listen(0,'127.0.0.1',resolve));t.after(()=>model.close());
+ const cfg=require(root+'/src/config');assert.ok(cfg.CONFIG_PATH.startsWith(home+'/'));
+ const doc=JSON.parse(fs.readFileSync(cfg.CONFIG_PATH));doc.apiKeys={deepseek:{key:'fixture',model:'normal',baseUrl:`http://127.0.0.1:${model.address().port}`}};fs.writeFileSync(cfg.CONFIG_PATH,JSON.stringify(doc));
+ const handler=server.listeners('request')[0],calls=[];server.off('request',handler);server.on('request',async(req,res)=>{if(req.url.startsWith('/api/')){calls.push(req.url);return handler(req,res)}try{const r=await fetch('http://127.0.0.1:8772'+req.url);res.writeHead(r.status,{'Content-Type':r.headers.get('content-type')||'application/octet-stream'});res.end(Buffer.from(await r.arrayBuffer()))}catch{res.writeHead(503);res.end()}});
+ await b.open('about:blank');await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});await b.send('Page.navigate',{url:base+'/#/m/'+id+'/workshop/manual'});
+ const wait=async expr=>{for(let i=0;i<70;i++){if(await b.eval(expr).catch(()=>false))return;await new Promise(r=>setTimeout(r,60))}throw Error(expr+' '+await b.eval('document.body.innerText.slice(0,900)')+' '+calls.slice(-4))};
+ async function shot(name){await b.eval('document.fonts.ready.then(()=>true)');assert.equal(await b.eval('document.documentElement.scrollWidth<=innerWidth'),true);if(process.env.SM06_SHOTS)fs.writeFileSync('/tmp/sm12-'+name+'.png',Buffer.from((await b.send('Page.captureScreenshot')).data,'base64'))}
+ const has=s=>wait(`document.body.innerText.includes(${JSON.stringify(s)})`);
+ const click=selector=>b.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
+ await wait(`document.querySelectorAll('[data-day]').length===2`);
+ await click('[data-day]');await shot('manual');
+ await b.eval('window.confirm=()=>false');await click('[data-task=overwrite]');assert.ok(!calls.some(p=>p.endsWith('/start')));
+ await b.eval('window.confirm=()=>true');await click('[data-task=flash-check]');await has('DS Flash 自检通过');assert.deepEqual(prompts,['deepseek-v4-flash']);
+ await click('[data-task=clip]');await has('山间散步 · 1');await click('[data-i]');assert.equal(await b.eval(`document.querySelectorAll('[data-i]:checked').length`),45);
+ await b.eval(`document.querySelector('[data-mode]').value='api'`);await click('[data-task=targeted]');await has('补生成已受理');
+ await wait(`document.querySelector('[data-jobs]').textContent.includes('已完成')`);
+ const count=prompts.length;assert.ok(count>1);await click('[data-task=targeted]');await wait(`document.querySelectorAll('[data-jobs] .row').length===1&&!document.querySelector('[data-task=targeted]').closest('[inert]')`);assert.equal(prompts.length,count);
+ await b.eval(`MemoryShell.navigate('workshop','automatic')`);await wait(`!!document.querySelector('[data-save-clock]')`);
+ assert.equal(await b.eval(`document.querySelector('input[type=time]').value`),'04:00');await shot('automatic');
+ await b.eval(`document.querySelector('input[type=time]').value='05:15'`);await click('[data-save-clock]');await has('已保存生成时间');
+ await click('[data-refresh]');await wait(`document.querySelector('input[type=time]').value==='05:15'`);
+ assert.equal(await b.eval(`document.querySelector('[data-module=miner]').checked`),false);
+ await b.eval(`MemoryShell.navigate('workshop','rebuild')`);await wait(`!!document.querySelector('[data-save-policy]')`);await shot('strategy');
+ await b.eval(`document.querySelector('[name=windowDays]').value='7'`);await click('[data-save-policy]');await has('已保存策略，尚未重建');
+ await b.eval(`MemoryShell.navigate('workshop','rebuild')`);await wait(`document.querySelector('[name=windowDays]')?.value==='7'`);
+});

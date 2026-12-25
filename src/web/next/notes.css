@@ -1,0 +1,4 @@
+.b191 .b191-md img{display:block;max-width:100%;height:auto;margin:8px auto;border-radius:var(--r-sm)}
+.b191 [data-note-preview]{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.b191 [data-note-preview] img{width:74px;height:74px;object-fit:contain;border-radius:var(--r-sm);background:var(--surface-group)}
+.b191 [data-note-image]{font-size:13px;max-width:100%}

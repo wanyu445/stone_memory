@@ -45,6 +45,7 @@ const { WebAuthError, isLoopbackHost, isRemoteRequest, configuredAuth, isPublicW
 const { webSecurityStatus, ensureLegacyWebAuth, createWebSessionStore } = require("../services/web-security");
 
 const PUBLIC_DIR = path.join(__dirname, "public");
+const NEXT_PUBLIC_DIR = path.join(__dirname, "next");
 const MAX_UPLOAD = 512 * 1024 * 1024;
 const MAX_NOTEBOOK_ASSET_UPLOAD = 20 * 1024 * 1024;
 const miningJobs = new Map();
@@ -979,6 +980,51 @@ function serveStatic(req, res, pathname) {
   if (req.headers["if-none-match"] === etag) {
     res.writeHead(304, headers);
     res.end();
+    return true;
+  }
+  if (gzip) {
+    headers["content-encoding"] = "gzip";
+    res.writeHead(200, headers);
+    fs.createReadStream(file).pipe(zlib.createGzip({ level: zlib.constants.Z_BEST_SPEED })).pipe(res);
+  } else {
+    headers["content-length"] = stat.size;
+    res.writeHead(200, headers);
+    fs.createReadStream(file).pipe(res);
+  }
+  return true;
+}
+
+function serveNextStatic(req, res, pathname) {
+  const requested = pathname === "/" ? "index.html" : pathname.endsWith("/") ? `${pathname.slice(1)}index.html` : pathname.slice(1);
+  const file = path.resolve(NEXT_PUBLIC_DIR, requested);
+  const inside = path.relative(NEXT_PUBLIC_DIR, file);
+  if (inside.startsWith("..") || path.isAbsolute(inside) || !fs.existsSync(file)) return false;
+  const stat = fs.statSync(file);
+  if (stat.isDirectory()) return false;
+  const extension = path.extname(file), basename = path.basename(file);
+  const types = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".ico": "image/x-icon" };
+  const gzip = /\bgzip\b/.test(req.headers["accept-encoding"] || "") && new Set([".html", ".css", ".js", ".json", ".svg", ".webmanifest"]).has(extension);
+  let html = null;
+  if (extension === ".html") html = fs.readFileSync(file, "utf8").replace("<head>", '<head><meta name="stone-service" content="same-origin">');
+  const headers = {
+    "content-type": types[extension] || "application/octet-stream",
+    "cache-control": basename === "sw.js" ? "no-store" : "no-cache",
+    "last-modified": stat.mtime.toUTCString(),
+    vary: "Accept-Encoding",
+  };
+  if (html != null) {
+    const raw = Buffer.from(html);
+    if (gzip) {
+      const body = zlib.gzipSync(raw, { level: zlib.constants.Z_BEST_SPEED });
+      headers["content-encoding"] = "gzip";
+      headers["content-length"] = body.length;
+      res.writeHead(200, headers);
+      res.end(body);
+    } else {
+      headers["content-length"] = raw.length;
+      res.writeHead(200, headers);
+      res.end(raw);
+    }
     return true;
   }
   if (gzip) {
@@ -2121,14 +2167,18 @@ function webAccessOverview() {
   return { enabled:!isLoopbackHost(host), host, port, urls:[...new Set(urls)].sort(), authenticationEnabled:Boolean(configuredAuth(config)) };
 }
 
-function startWebServer({ host = "127.0.0.1", port = 4173 } = {}) {
+async function startWebServer({ host = "127.0.0.1", port = 4173, nextPort = 0, nextRoot = NEXT_PUBLIC_DIR } = {}) {
+  if (nextPort && (!Number.isInteger(nextPort) || nextPort < 1 || nextPort > 65535)) throw new Error("新前端端口必须是 1～65535 的整数");
+  if (nextPort && nextPort === port) throw new Error("新旧前端不能使用同一个端口");
   const initialConfig = loadConfig();
   if ((!isLoopbackHost(host) || initialConfig.web?.publicUrl) && !configuredAuth(initialConfig)) {
     throw new Error("非 loopback Web 监听必须先配置 Web API Token");
   }
   const webAuth = createWebAuth({ host, configProvider: loadConfig, sessionStore:createWebSessionStore() });
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
+  let nextListeningPort = 0;
+  async function handleWebRequest(req, res, frontend) {
+    const fallbackPort = frontend === "next" ? (nextListeningPort || nextPort) : port;
+    const url = new URL(req.url, `http://${req.headers.host || `${host}:${fallbackPort}`}`);
     try {
       if (url.pathname.startsWith('/adapter-gateway/') && await require('./routes/developer-adapters').handleAdapterGateway(req,res,url)) return;
       if (isPublicWebApiRoute(req.method, url.pathname) && url.pathname === "/api/auth/status") {
@@ -2158,21 +2208,47 @@ function startWebServer({ host = "127.0.0.1", port = 4173 } = {}) {
       if (require('./static-files').serveDeveloperAdapter(req,res,url.pathname)) return;
       if (serveLegacyDreamLab(res, url)) return;
       if (serveCanonicalDeveloperModule(req, res, url.pathname)) return;
-      if (serveStatic(req, res, url.pathname)) return;
-      if (!path.extname(url.pathname)) return serveStatic(req, res, "/");
+      const serveFrontend = frontend === "next" ? serveNextStatic : serveStatic;
+      if (serveFrontend(req, res, url.pathname)) return;
+      if (!path.extname(url.pathname)) return serveFrontend(req, res, "/");
       error(res, 404, "页面不存在");
     } catch (cause) {
       if (cause instanceof WebAuthError) return error(res, cause.status, cause.message || "认证失败", cause.headers);
       error(res, 400, cause.message || "请求失败");
     }
-  });
+  }
+  const nextReady = nextPort > 0 && fs.existsSync(path.join(nextRoot, "index.html"));
+  const server = http.createServer((req, res) => handleWebRequest(req, res, "legacy"));
+  const nextServer = nextReady ? http.createServer((req, res) => handleWebRequest(req, res, "next")) : null;
   const timer = setInterval(cleanupPreviews, 10 * 60 * 1000);
   timer.unref();
   server.on("close", () => clearInterval(timer));
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => resolve(server));
+  const listenOn = (target, listenPort) => new Promise((resolve, reject) => {
+    target.once("error", reject);
+    target.listen(listenPort, host, () => resolve(target));
   });
+  await listenOn(server, port);
+  if (nextServer) {
+    try {
+      await listenOn(nextServer, nextPort);
+      nextListeningPort = nextServer.address().port;
+    } catch (error) {
+      await new Promise(resolve => server.close(resolve));
+      throw error;
+    }
+  }
+  server.nextServer = nextServer;
+  if (nextServer) {
+    const nativeClose = server.close.bind(server);
+    server.close = function (callback) {
+      let pending = 2, firstError = null;
+      const done = () => { if (--pending === 0) callback?.(firstError); };
+      nativeClose(error => { if (error) firstError ||= error; done(); });
+      nextServer.close(error => { if (error) firstError ||= error; done(); });
+      return server;
+    };
+  }
+  return server;
 }
 
 module.exports = {

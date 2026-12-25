@@ -75,9 +75,9 @@ if (!cmd || cmd === "--help" || cmd === "-h") {
   stmem mcp serve                              以前台 stdio 方式启动 Stone MCP server
   stmem dsh tools [--validate|--apply]          查看或更新 DSH Core 工具允许列表（JSON 从 stdin 输入）
   stmem dsh context set                         从 stdin 保存首次 /rebuild 的 DSH 会话上下文
-  stmem web [--host 地址] [--port 4173]          前台启动本地记忆管理前端（兼容旧用法）
+  stmem web [--host 地址] [--port 4173] [--next-port 4174]  前台启动旧前端与新前端预览（新前端默认端口+1）
   stmem web start|stop|restart|status            管理后台前端进程；后台自动监听 Web 后端源码
-  stmem web dev [--host 地址] [--port 4173]      前台开发模式；后端源码变化自动重启
+  stmem web dev [--host 地址] [--port 4173] [--next-port 4174]  前台开发模式；同时启动两个前端入口
   stmem web config --host <地址> --port <端口> [--url <访问地址>]  保存启动配置
   stmem web auth status|rotate|claim|devices|revoke|clear [--json]  管理 Web 令牌与登录设备
   stmem web lan enable|disable|status [--json]    开关有登录保护的局域网访问

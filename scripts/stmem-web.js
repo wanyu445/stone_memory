@@ -34,14 +34,19 @@ function webConfig({ persistFlags = false } = {}) {
   const port = rawPort == null ? Number(current.port) || 4173 : Number(rawPort);
   const host = value("--host") || current.host || "127.0.0.1";
   const publicUrl = value("--url") || current.publicUrl || "";
+  const rawNextPort = value("--next-port");
+  const configuredNextPort = current.nextPort === undefined ? (port < 65535 ? port + 1 : 0) : Number(current.nextPort);
+  const nextPort = rawNextPort == null ? configuredNextPort : Number(rawNextPort);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Web 端口必须是 1～65535 的整数");
+  if (!Number.isInteger(nextPort) || nextPort < 0 || nextPort > 65535) throw new Error("新前端端口必须是 0 或 1～65535 的整数");
+  if (nextPort && nextPort === port) throw new Error("新旧前端不能使用同一个端口");
   if (!String(host).trim()) throw new Error("Web 监听地址不能为空");
   if (publicUrl) {
     const parsed = new URL(publicUrl);
     if (!new Set(["http:", "https:"]).has(parsed.protocol)) throw new Error("前端访问地址必须使用 http 或 https");
   }
-  const next = { host: String(host).trim(), port, publicUrl: String(publicUrl).trim() };
-  if (persistFlags && (value("--host") != null || rawPort != null || value("--url") != null)) {
+  const next = { host: String(host).trim(), port, publicUrl: String(publicUrl).trim(), nextPort };
+  if (persistFlags && (value("--host") != null || rawPort != null || value("--url") != null || rawNextPort != null)) {
     if ((!isLoopbackHost(next.host) || next.publicUrl) && !configuredAuth(config)) {
       throw new Error("非 loopback Web 监听必须先执行 stmem web auth rotate 配置 Web API Token");
     }
@@ -142,8 +147,10 @@ function runLanCommand() {
       running: Boolean(readManagedPid(PID_FILE, MARKER)),
       host: config.host,
       port: config.port,
+      nextPort: Number(config.web?.nextPort ?? (config.port < 65535 ? config.port + 1 : 0)),
       authentication: webSecurityStatus(),
       urls: !isLoopbackHost(config.host) ? localNetworkUrls(config.port) : [],
+      nextUrls: !isLoopbackHost(config.host) ? localNetworkUrls(Number(config.web?.nextPort ?? (config.port < 65535 ? config.port + 1 : 0))) : [],
     };
     console.log(json ? JSON.stringify(result) : JSON.stringify(result, null, 2));
     return;
@@ -192,7 +199,7 @@ function startBackground() {
     script: WATCH_SCRIPT,
     pidFile: PID_FILE,
     marker: MARKER,
-    args: ["--host", config.host, "--port", String(config.port)],
+    args: ["--host", config.host, "--port", String(config.port), "--next-port", String(config.nextPort)],
     logFile: LOG_FILE,
   });
 }
@@ -214,13 +221,15 @@ async function serve() {
     };
     process.once("exit", cleanup);
   }
-  const server = await startWebServer({ host: config.host, port: config.port });
+  const server = await startWebServer({ host: config.host, port: config.port, nextPort: config.nextPort });
   const shutdown = () => server.close(() => process.exit(0));
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
   const address = server.address();
-  console.log(`Stone Memory 前端已启动：http://${address.address}:${address.port}`);
-  if (config.publicUrl) console.log(`前端访问地址：${config.publicUrl}`);
+  console.log(`Stone Memory 旧前端已启动：http://${address.address}:${address.port}`);
+  if (config.publicUrl) console.log(`旧前端访问地址：${config.publicUrl}`);
+  if (server.nextServer) console.log(`新前端预览已启动：http://${address.address}:${server.nextServer.address().port}`);
+  else if (config.nextPort > 0) console.warn("未找到新前端构建产物，本次只启动旧前端。");
   console.log("按 Ctrl+C 停止。");
 }
 
@@ -230,9 +239,10 @@ function startDevelopmentServer() {
   warnInsecureNetworkHttp(config);
   const existing = readManagedPid(PID_FILE, MARKER);
   if (existing) throw new Error(`后台 Web 正在运行 (pid ${existing})；请先执行 stmem web stop，再启动 dev`);
-  console.log(`Stone Memory dev：http://${config.host}:${config.port}`);
+  console.log(`Stone Memory dev：旧前端 http://${config.host}:${config.port}`);
+  if (config.nextPort > 0) console.log(`Stone Memory dev：新前端预览 http://${config.host}:${config.nextPort}`);
   console.log("后端 JS 变化会自动重启；HTML/CSS/前端 JS 无需重启，刷新浏览器即可读取最新文件。");
-  const child = spawn(process.execPath, [WATCH_SCRIPT, "--foreground", "--host", config.host, "--port", String(config.port)], {
+  const child = spawn(process.execPath, [WATCH_SCRIPT, "--foreground", "--host", config.host, "--port", String(config.port), "--next-port", String(config.nextPort)], {
     stdio: "inherit",
     env: process.env,
   });
@@ -270,7 +280,8 @@ async function main() {
     const pid = readManagedPid(PID_FILE, MARKER);
     const config = webConfig();
     console.log(`Stone Memory 前端：${pid ? `运行中 (pid ${pid})` : "未运行"}`);
-    console.log(`监听 ${config.host}:${config.port}${config.publicUrl ? ` · 访问 ${config.publicUrl}` : ""}`);
+    console.log(`旧前端 ${config.host}:${config.port}${config.publicUrl ? ` · 访问 ${config.publicUrl}` : ""}`);
+    console.log(config.nextPort > 0 ? `新前端预览 ${config.host}:${config.nextPort}` : "新前端预览已关闭");
     remindBootstrapToken();
     return;
   }

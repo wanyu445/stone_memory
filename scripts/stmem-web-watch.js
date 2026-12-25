@@ -13,6 +13,7 @@ const MARKER = ["stmem-web-watch.js", "stmem-web.js", "stmem web"];
 const WEB_SCRIPT = path.join(__dirname, "stmem-web.js");
 const SOURCE_ROOT = path.join(__dirname, "..", "src");
 const PUBLIC_ROOT = path.join(SOURCE_ROOT, "web", "public");
+const NEXT_ROOT = path.join(SOURCE_ROOT, "web", "next");
 const args = process.argv.slice(2).filter(arg => arg !== "--foreground");
 
 const existing = readManagedPid(PID_FILE, MARKER);
@@ -61,6 +62,7 @@ function shouldRestart(file) {
   if (resolved === WEB_SCRIPT) return true;
   if (!resolved.startsWith(SOURCE_ROOT + path.sep)) return false;
   if (resolved === PUBLIC_ROOT || resolved.startsWith(PUBLIC_ROOT + path.sep)) return false;
+  if (resolved === NEXT_ROOT || resolved.startsWith(NEXT_ROOT + path.sep)) return false;
   return /\.(?:js|cjs|json)$/u.test(resolved);
 }
 
@@ -84,7 +86,7 @@ function restartChild(reason) {
 }
 
 function watchDirectory(directory) {
-  if (directoryWatchers.has(directory) || directory === PUBLIC_ROOT || directory.startsWith(PUBLIC_ROOT + path.sep)) return;
+  if (directoryWatchers.has(directory) || directory === PUBLIC_ROOT || directory.startsWith(PUBLIC_ROOT + path.sep) || directory === NEXT_ROOT || directory.startsWith(NEXT_ROOT + path.sep)) return;
   let watcher;
   try {
     watcher = fs.watch(directory, (_event, filename) => {
@@ -105,7 +107,7 @@ function refreshDirectories() {
     try { entries = fs.readdirSync(directory, { withFileTypes: true }); } catch { continue; }
     for (const entry of entries) if (entry.isDirectory()) {
       const childDirectory = path.join(directory, entry.name);
-      if (childDirectory !== PUBLIC_ROOT && !childDirectory.startsWith(PUBLIC_ROOT + path.sep)) pending.push(childDirectory);
+      if (childDirectory !== PUBLIC_ROOT && !childDirectory.startsWith(PUBLIC_ROOT + path.sep) && childDirectory !== NEXT_ROOT && !childDirectory.startsWith(NEXT_ROOT + path.sep)) pending.push(childDirectory);
     }
   }
 }

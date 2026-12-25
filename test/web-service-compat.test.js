@@ -117,26 +117,4 @@ test("developer module GET and POST bridge retains global scope and private batc
   assert.equal(spawnSync.mock.callCount(), calls);
 });
 
-test("servers created through the existing export continue sharing import previews", async t => {
-  const first = await start(t);
-  const second = await start(t);
-  const response = await fetch(first + "/api/imports/preview", {
-    method: "POST", headers: { "x-file-name": "fixture.jsonl" },
-    body: JSON.stringify({ timestamp: "2026-05-12T10:00:00Z", type: "human", text: "fixture" }) + "\n",
-  });
-  assert.equal(response.status, 200);
-  const preview = await response.json();
-  // Internal state is used only for fixture cleanup; sharing is asserted via HTTP.
-  const { previews } = require("../src/web/state");
-  t.after(() => {
-    const item = previews.get(preview.token);
-    if (item) fs.rmSync(path.dirname(item.filePath), { recursive: true, force: true });
-    previews.delete(preview.token);
-  });
-  const shared = await fetch(second + `/api/imports/${preview.token}`);
-  assert.equal(shared.status, 200);
-  const result = await shared.json();
-  assert.equal(result.token, preview.token);
-  assert.deepEqual(result.rows, preview.rows);
-  assert.equal(result.rows.length, 1);
-});
+

@@ -79,22 +79,36 @@ function memoryBlock(memoryId, options = null, { pack = false } = {}) {
   const prefix = '<memory_context>\n' + (pack ? '以下是历史记忆摘要。' : '以下是过去对话中的记忆与用户指定保留的原文，作为背景理解，不需要逐条回应。') + '\n';
   const suffix = '\n</memory_context>';
   const originals = retained.length ? ['用户指定保留的原文片段：\n' + retained.map(row => row.timestamp + ' ' + row.type + ': ' + row.text).join('\n\n')] : [];
-  const section = row => (row.date || '') + '\n' + row.content;
-  const fixed = outgoing.reduce((sum, row) => sum + row.content.length, 0);
-  let count = feelings.length + originals.length;
-  let size = feelings.reduce((n, row) => n + section(row).length, originals[0]?.length || 0);
-  const total = () => fixed + (count ? prefix.length + size + 2 * (count - 1) + suffix.length : 0);
-  if (policy.characterBudget) {
-    feelings = feelings.filter(row => {
-      if (total() <= policy.characterBudget || protectedIds.has(String(row.id))) return true;
-      size -= section(row).length;
-      count--;
-      return false;
+  // 同一日期的多条记忆共用一个日期标题；只有相邻日期变化时才重新显示。
+  const sections = rows => {
+    let previousDate;
+    return rows.map(row => {
+      const date = row.date || '';
+      const heading = date && date !== previousDate ? date + '\n' : '';
+      previousDate = date;
+      return heading + row.content;
     });
-    if (total() > policy.characterBudget) throw new Error('字符预算不足以容纳启用规则和受保护锚点；请提高预算');
+  };
+  const total = rows => {
+    const count = rows.length + originals.length;
+    const size = sections(rows).reduce((sum, section) => sum + section.length, originals[0]?.length || 0);
+    return fixed + (count ? prefix.length + size + 2 * (count - 1) + suffix.length : 0);
+  };
+  const fixed = outgoing.reduce((sum, row) => sum + row.content.length, 0);
+  if (policy.characterBudget) {
+    let active = feelings.slice();
+    for (const row of feelings) {
+      if (total(active) <= policy.characterBudget) break;
+      if (protectedIds.has(String(row.id))) continue;
+      const index = active.indexOf(row);
+      if (index >= 0) active.splice(index, 1);
+    }
+    feelings = active;
+    if (total(feelings) > policy.characterBudget) throw new Error('字符预算不足以容纳启用规则和受保护锚点；请提高预算');
   }
-  if (count) outgoing.push({ role: 'system', content: prefix + [...feelings.map(section), ...originals].join('\n\n') + suffix });
-  const characters = total();
+  const contentSections = [...sections(feelings), ...originals];
+  if (contentSections.length) outgoing.push({ role: 'system', content: prefix + contentSections.join('\n\n') + suffix });
+  const characters = total(feelings);
   const stats = { rules: rules.length, summaries: feelings.length, retainedMessages: retained.length,
     protectedCount: selected.protectedCount, characters };
   const references = feelings.map(row => String(row.id));

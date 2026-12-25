@@ -98,6 +98,19 @@ test('character budget removes older ordinary summaries while preserving recent 
   assert.ok(budget.stats.characters<=recent.stats.characters);
 });
 
+test('同日记忆在预览和记忆包中共用一个日期标题', t => {
+  const f=fixture(t);
+  for(const action of ['preview','pack']){
+    const block=f.gateway(action,{settings:{summaryLimit:0,minImportance:0,characterBudget:0}});
+    const text=block.messages.at(-1).content;
+    assert.equal((text.match(/2026-01-01/g)||[]).length,1,`${action} 的同一日期标题只出现一次`);
+    assert.equal((text.match(/2025-12-30/g)||[]).length,1,`${action} 的另一日期标题只出现一次`);
+    assert.match(text,/2026-01-01\n/);
+    assert.match(text,/Synthetic protected anchor/);
+    assert.match(text,/Synthetic coarse summary/);
+  }
+});
+
 test('pack shares gateway selection without archive content, even for explicit retain anchors', t => {
   const f = fixture(t);
   const dir = path.join(f.home, '.stone_memory/memories', f.memory, 'memory');

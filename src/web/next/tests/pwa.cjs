@@ -37,4 +37,21 @@ test('PWA：Service Worker 接管应用壳，manifest 与安装条件有效',{ti
  assert.deepEqual(installability.installabilityErrors,[]);
  // 重新打开后由 Service Worker 接管应用壳。
  await b.send('Page.reload');await wait(`document.readyState==='complete' && !!navigator.serviceWorker.controller && !!window.MemoryShell`);
+ // 背景模式和自定义照片都保存在本机，重新打开后恢复。
+ await wait(`document.body.dataset.wallpaper==='default'`);
+ await b.eval(`document.querySelector('[data-wallpaper-set="dusk"]').click()`);
+ await wait(`document.body.dataset.wallpaper==='dusk' && localStorage.getItem('sm-prototype-wallpaper')==='dusk'`);
+ const image=fs.readFileSync(path.join(root,'assets/install/stone-192.png')).toString('base64');
+ await b.eval(`(()=>{const bytes=Uint8Array.from(atob(${JSON.stringify(image)}),c=>c.charCodeAt(0));const file=new File([bytes],'wall.png',{type:'image/png'});const transfer=new DataTransfer();transfer.items.add(file);const input=document.querySelector('#wp-file');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+ await wait(`document.body.classList.contains('has-photo') && localStorage.getItem('sm-prototype-wallpaper')==='photo'`);
+ const storedPhoto=await b.eval(`localStorage.getItem('sm-prototype-wall-photo')`);
+ assert.match(storedPhoto,/^data:image\/jpeg;base64,/);assert.ok(storedPhoto.length<=1200000);
+ await b.send('Page.reload');await wait(`document.readyState==='complete' && !!window.MemoryShell && document.body.classList.contains('has-photo')`);
+ assert.equal(await b.eval(`document.body.dataset.wallpaper`),'photo');
+ assert.match(await b.eval(`document.querySelector('.wall').style.backgroundImage`),/^url\("data:image\/jpeg;base64,/);
+ await b.eval(`document.querySelector('[data-wallpaper-set="dusk"]').click()`);
+ await wait(`document.body.dataset.wallpaper==='dusk' && !document.body.classList.contains('has-photo')`);
+ assert.equal(await b.eval(`localStorage.getItem('sm-prototype-wall-photo')`),null);
+ await b.send('Page.reload');await wait(`document.readyState==='complete' && document.body.dataset.wallpaper==='dusk'`);
+ assert.equal(await b.eval(`document.body.classList.contains('has-photo')`),false);
 });

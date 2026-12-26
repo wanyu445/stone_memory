@@ -742,47 +742,113 @@ body[data-page="visual"] .page[data-page="visual"]{display:block}
   const back = document.querySelector("[data-back]");
   if (back) back.addEventListener("click", function(){ go("home"); });
 
-  // 壁纸：预置三张 + 用户自己的照片
+  // 壁纸：预置三张 + 用户自己的照片。模式与照片都保存在本机，PWA 重开后可恢复。
   const swatches = document.querySelectorAll("[data-wallpaper-set]");
-  swatches.forEach(function(btn){
-    btn.addEventListener("click", function(){
-      document.body.dataset.wallpaper = btn.dataset.wallpaperSet;
-      resetWall();
-      swatches.forEach(function(b){ b.classList.toggle("is-on", b === btn); });
-    });
-  });
   const wall = document.querySelector(".wall");
   const wpFile = document.getElementById("wp-file");
-  function resetWall(){
+  const wpLabel = document.getElementById("wp-label");
+  const WP_KEY = "sm-prototype-wallpaper";
+  const WP_PHOTO_KEY = "sm-prototype-wall-photo";
+  const WP_DARK_KEY = "sm-prototype-wall-photo-dark";
+  const WP_PRESETS = ["default", "dawn", "dusk", "paper"];
+  const WP_PHOTO_LIMIT = 1200000;
+  function wpRead(key){ try { return MemoryStore.getItem(key); } catch(e) { return null; } }
+  function wpWrite(key, value){ try { MemoryStore.setItem(key, value); return true; } catch(e) { return false; } }
+  function wpRemove(key){ try { MemoryStore.removeItem(key); } catch(e) {} }
+  function wpNotice(text){ try { window.MemoryShell?.toast?.(text); } catch(e) {} }
+  function wpMark(mode){
+    swatches.forEach(function(b){ b.classList.toggle("is-on", b.dataset.wallpaperSet === mode); });
+    if (wpLabel) wpLabel.classList.toggle("is-on", mode === "photo");
+  }
+  function wpClearPhoto(){
     wall.style.backgroundImage = "";
     wall.style.filter = "";
     document.body.classList.remove("has-photo");
     document.body.classList.remove("photo-dark");
   }
-  if (wpFile) wpFile.addEventListener("change", function(){
+  function wpShowPreset(name, save){
+    const mode = WP_PRESETS.includes(name) ? name : "default";
+    wpClearPhoto();
+    document.body.dataset.wallpaper = mode;
+    wpMark(mode);
+    if (save) {
+      if (wpWrite(WP_KEY, mode)) { wpRemove(WP_PHOTO_KEY); wpRemove(WP_DARK_KEY); }
+      else wpNotice("浏览器存储空间不足，未能保存壁纸");
+    }
+  }
+  function wpShowPhoto(photo, dark, save){
+    wall.style.backgroundImage = 'url("' + photo + '")';
+    wall.style.filter = "none";
+    document.body.dataset.wallpaper = "photo";
+    document.body.classList.add("has-photo");
+    document.body.classList.toggle("photo-dark", !!dark);
+    wpMark("photo");
+    if (!save) return;
+    let ok = wpWrite(WP_PHOTO_KEY, photo);
+    if (ok) ok = wpWrite(WP_DARK_KEY, dark ? "1" : "0");
+    if (ok) ok = wpWrite(WP_KEY, "photo");
+    if (!ok) {
+      wpRemove(WP_PHOTO_KEY);
+      wpRemove(WP_DARK_KEY);
+      wpNotice("浏览器存储空间不足，壁纸仅本次有效");
+    }
+  }
+  async function wpPreparePhoto(file){
+    let bitmap;
+    try { bitmap = await createImageBitmap(file); }
+    catch(e) { throw Error("图片无法读取"); }
+    try {
+      let photo = "", dark = false, fitted = false;
+      for (const side of [1920, 1600, 1280, 1024, 800]){
+        const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+        const width = Math.max(1, Math.round(bitmap.width * scale));
+        const height = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#f4f1e8";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        photo = canvas.toDataURL("image/jpeg", side >= 1280 ? 0.82 : 0.78);
+        if (photo.length <= WP_PHOTO_LIMIT){
+          const probe = document.createElement("canvas");
+          probe.width = probe.height = 1;
+          const pctx = probe.getContext("2d");
+          pctx.drawImage(canvas, 0, 0, 1, 1);
+          const rgb = pctx.getImageData(0, 0, 1, 1).data;
+          dark = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 < 0.52;
+          fitted = true;
+          break;
+        }
+      }
+      if (!fitted || !/^data:image\/jpeg;base64,/.test(photo)) throw Error("图片过大，请换一张小一点的照片");
+      return { photo, dark };
+    } finally { bitmap.close(); }
+  }
+  swatches.forEach(function(btn){
+    btn.addEventListener("click", function(){ wpShowPreset(btn.dataset.wallpaperSet, true); });
+  });
+  if (wpFile) wpFile.addEventListener("change", async function(){
     const file = wpFile.files && wpFile.files[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    wall.style.backgroundImage = 'url("' + url + '")';
-    wall.style.filter = "none";
-    document.body.classList.add("has-photo");
-    // 量一下这张图的平均亮度，太暗就把卡片外的文字翻成浅色
-    const probe = new Image();
-    probe.onload = function(){
-      try {
-        const cv = document.createElement("canvas");
-        cv.width = cv.height = 1;
-        const ctx = cv.getContext("2d");
-        ctx.drawImage(probe, 0, 0, 1, 1);
-        const d = ctx.getImageData(0, 0, 1, 1).data;
-        const lum = (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]) / 255;
-        document.body.classList.toggle("photo-dark", lum < 0.52);
-      } catch (e) { document.body.classList.remove("photo-dark"); }
-    };
-    probe.src = url;
-    document.querySelectorAll("[data-wallpaper-set]").forEach(function(b){ b.classList.remove("is-on"); });
-    document.getElementById("wp-label").classList.add("is-on");
+    try {
+      const prepared = await wpPreparePhoto(file);
+      wpShowPhoto(prepared.photo, prepared.dark, true);
+    } catch(e) {
+      wpNotice(e.message || "图片无法读取");
+    } finally { wpFile.value = ""; }
   });
+  (function wpRestore(){
+    const mode = wpRead(WP_KEY);
+    if (mode === "photo"){
+      const photo = wpRead(WP_PHOTO_KEY);
+      if (/^data:image\/(?:jpeg|png|webp);base64,/.test(photo || "")){
+        wpShowPhoto(photo, wpRead(WP_DARK_KEY) === "1", false);
+        return;
+      }
+    }
+    wpShowPreset(WP_PRESETS.includes(mode) ? mode : "default", false);
+  })();
 
   // 背景浓度：调的是底图自己的 opacity，页面上不再叠任何一层
   const wpRange = document.getElementById("wp-opacity");
